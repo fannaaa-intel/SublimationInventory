@@ -1,4 +1,4 @@
--- =====================================================================
+﻿-- =====================================================================
 -- SUBLIMATION INVENTORY (RJA Sportswear) - DATABASE REBUILD / RECOVERY
 -- MySQL / MariaDB (XAMPP)
 --
@@ -47,6 +47,7 @@ USE `sublimationinventory`;
 
 -- Drop children before parents so the foreign key does not block us.
 SET FOREIGN_KEY_CHECKS = 0;
+DROP TABLE IF EXISTS `settings`;
 DROP TABLE IF EXISTS `stocktransactions`;
 DROP TABLE IF EXISTS `items`;
 DROP TABLE IF EXISTS `users`;
@@ -114,6 +115,14 @@ CREATE TABLE `stocktransactions` (
   KEY `IX_Tx_Date` (`TransactionDate`),
   CONSTRAINT `FK_Tx_Item` FOREIGN KEY (`ItemId`)
     REFERENCES `items` (`ItemId`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- System settings (business profile, stock level rules, last backup).
+-- The app also creates this table on start-up, so older databases upgrade themselves.
+CREATE TABLE IF NOT EXISTS `settings` (
+  `SettingKey`   VARCHAR(64)  NOT NULL,
+  `SettingValue` VARCHAR(500) DEFAULT NULL,
+  PRIMARY KEY (`SettingKey`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- ---------------------------------------------------------------------

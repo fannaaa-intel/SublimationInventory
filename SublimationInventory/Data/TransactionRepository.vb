@@ -8,16 +8,21 @@ Namespace Data
         Public Sub Insert(tx As StockTransaction)
             Using conn = Database.GetConnection()
                 conn.Open()
-                Using cmd As New MySqlCommand("INSERT INTO StockTransactions(ItemId,`Type`,Quantity,TransactionDate,Source,Reason,Notes) VALUES(@i,@t,@q,@d,@s,@r,@n)", conn)
-                    cmd.Parameters.AddWithValue("@i", tx.ItemId)
-                    cmd.Parameters.AddWithValue("@t", tx.Type)
-                    cmd.Parameters.AddWithValue("@q", tx.Quantity)
-                    cmd.Parameters.AddWithValue("@d", tx.TransactionDate)
-                    cmd.Parameters.AddWithValue("@s", If(String.IsNullOrWhiteSpace(tx.Source), CObj(DBNull.Value), tx.Source))
-                    cmd.Parameters.AddWithValue("@r", If(String.IsNullOrWhiteSpace(tx.Reason), CObj(DBNull.Value), tx.Reason))
-                    cmd.Parameters.AddWithValue("@n", If(String.IsNullOrWhiteSpace(tx.Notes), CObj(DBNull.Value), tx.Notes))
-                    cmd.ExecuteNonQuery()
-                End Using
+                Insert(tx, conn, Nothing)
+            End Using
+        End Sub
+
+        ''' <summary>Inserts on an open connection, optionally inside a DB transaction (batch stock out).</summary>
+        Public Sub Insert(tx As StockTransaction, conn As MySqlConnection, dbTx As MySqlTransaction)
+            Using cmd As New MySqlCommand("INSERT INTO StockTransactions(ItemId,`Type`,Quantity,TransactionDate,Source,Reason,Notes) VALUES(@i,@t,@q,@d,@s,@r,@n)", conn, dbTx)
+                cmd.Parameters.AddWithValue("@i", tx.ItemId)
+                cmd.Parameters.AddWithValue("@t", tx.Type)
+                cmd.Parameters.AddWithValue("@q", tx.Quantity)
+                cmd.Parameters.AddWithValue("@d", tx.TransactionDate)
+                cmd.Parameters.AddWithValue("@s", If(String.IsNullOrWhiteSpace(tx.Source), CObj(DBNull.Value), tx.Source))
+                cmd.Parameters.AddWithValue("@r", If(String.IsNullOrWhiteSpace(tx.Reason), CObj(DBNull.Value), tx.Reason))
+                cmd.Parameters.AddWithValue("@n", If(String.IsNullOrWhiteSpace(tx.Notes), CObj(DBNull.Value), tx.Notes))
+                cmd.ExecuteNonQuery()
             End Using
         End Sub
 
@@ -84,29 +89,35 @@ Namespace Data
             End Using
         End Function
 
-        ''' <summary>Gross units moved per day for the last n days (dashboard chart).</summary>
-        Public Function DailyMovement(days As Integer) As List(Of KeyValuePair(Of DateTime, Integer))
-            Dim result As New List(Of KeyValuePair(Of DateTime, Integer))()
-            Dim map As New Dictionary(Of DateTime, Integer)()
+        ''' <summary>Units stocked in and out per day for the last n days (dashboard Figure 1).</summary>
+        Public Function DailyMovementByType(days As Integer) As List(Of MovementDay)
+            Dim map As New Dictionary(Of DateTime, MovementDay)()
+            For i = days - 1 To 0 Step -1
+                Dim d = DateTime.Now.Date.AddDays(-i)
+                map(d) = New MovementDay With {.Day = d}
+            Next
             Using conn = Database.GetConnection()
                 conn.Open()
-                Dim sql = "SELECT DATE(TransactionDate) AS D, SUM(Quantity) AS Q " &
-                          "FROM StockTransactions WHERE TransactionDate>=@from " &
+                Dim sql = "SELECT DATE(TransactionDate) AS D, " &
+                          "SUM(CASE WHEN `Type`='In' THEN Quantity ELSE 0 END) AS QIn, " &
+                          "SUM(CASE WHEN `Type`='Out' THEN Quantity ELSE 0 END) AS QOut " &
+                          "FROM StockTransactions WHERE TransactionDate>=@from AND TransactionDate<@to " &
                           "GROUP BY DATE(TransactionDate)"
                 Using cmd As New MySqlCommand(sql, conn)
                     cmd.Parameters.AddWithValue("@from", DateTime.Now.Date.AddDays(-(days - 1)))
+                    cmd.Parameters.AddWithValue("@to", DateTime.Now.Date.AddDays(1))
                     Using r = cmd.ExecuteReader()
                         While r.Read()
-                            map(Convert.ToDateTime(r("D")).Date) = Convert.ToInt32(r("Q"))
+                            Dim d = Convert.ToDateTime(r("D")).Date
+                            If map.ContainsKey(d) Then
+                                map(d).InQty = Convert.ToInt32(r("QIn"))
+                                map(d).OutQty = Convert.ToInt32(r("QOut"))
+                            End If
                         End While
                     End Using
                 End Using
             End Using
-            For i = days - 1 To 0 Step -1
-                Dim d = DateTime.Now.Date.AddDays(-i)
-                result.Add(New KeyValuePair(Of DateTime, Integer)(d, If(map.ContainsKey(d), map(d), 0)))
-            Next
-            Return result
+            Return map.Values.OrderBy(Function(m) m.Day).ToList()
         End Function
     End Module
 End Namespace

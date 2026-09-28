@@ -24,7 +24,7 @@ Namespace UI
             End Set
         End Property
 
-        ''' <summary>Which line-art icon to draw: Dashboard, Stock, Supplies, Reports, Exit.</summary>
+        ''' <summary>Which line-art icon to draw: Dashboard, Stock, Supplies, Reports, Settings, Exit.</summary>
         Public Property Glyph As String
             Get
                 Return _glyph
@@ -35,7 +35,7 @@ Namespace UI
             End Set
         End Property
 
-        ''' <summary>Styles the button as a destructive action (Sign Out).</summary>
+        ''' <summary>Styles the button as a destructive action (Log Out).</summary>
         Public Property Danger As Boolean
             Get
                 Return _danger
@@ -176,6 +176,17 @@ Namespace UI
                         g.DrawLine(p, x + 4, y + 17, x + 4, y + 10)
                         g.DrawLine(p, x + 9, y + 17, x + 9, y + 4)
                         g.DrawLine(p, x + 14, y + 17, x + 14, y + 8)
+
+                    Case "Settings"
+                        ' gear: ring, hub and eight teeth
+                        Dim cx = x + 9.0F, cy = y + 9.0F
+                        g.DrawEllipse(p, cx - 5.5F, cy - 5.5F, 11.0F, 11.0F)
+                        g.DrawEllipse(p, cx - 2.0F, cy - 2.0F, 4.0F, 4.0F)
+                        For k = 0 To 7
+                            Dim a = k * Math.PI / 4
+                            g.DrawLine(p, CSng(cx + Math.Cos(a) * 5.5), CSng(cy + Math.Sin(a) * 5.5),
+                                          CSng(cx + Math.Cos(a) * 8.5), CSng(cy + Math.Sin(a) * 8.5))
+                        Next
 
                     Case "Exit"
                         g.DrawLine(p, x + 1, y + 1, x + 8, y + 1)

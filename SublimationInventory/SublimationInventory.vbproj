@@ -98,12 +98,16 @@
     <Compile Include="Models\Item.vb" />
     <Compile Include="Models\StockTransaction.vb" />
     <Compile Include="Models\ItemStock.vb" />
+    <Compile Include="Models\StockStatus.vb" />
     <Compile Include="Data\Database.vb" />
     <Compile Include="Data\UserRepository.vb" />
     <Compile Include="Data\ItemRepository.vb" />
     <Compile Include="Data\TransactionRepository.vb" />
+    <Compile Include="Data\SettingsRepository.vb" />
     <Compile Include="Services\AuthService.vb" />
     <Compile Include="Services\InventoryService.vb" />
+    <Compile Include="Services\AppSettings.vb" />
+    <Compile Include="Services\BackupService.vb" />
     <Compile Include="UI\AppModal.vb">
       <SubType>Form</SubType>
     </Compile>
@@ -117,6 +121,11 @@
     <Compile Include="UI\UiHelpers.vb" />
     <Compile Include="UI\ReportExporter.vb" />
     <Compile Include="UI\Branding.vb" />
+    <Compile Include="UI\PasswordToggle.vb" />
+    <Compile Include="UI\InlineValidator.vb" />
+    <Compile Include="UI\Toast.vb">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\LoginForm.vb">
       <SubType>Form</SubType>
     </Compile>
@@ -135,6 +144,12 @@
     <Compile Include="Forms\ReportsControl.vb">
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="Forms\SettingsControl.vb">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\StockOutReviewDialog.vb">
+      <SubType>Form</SubType>
+    </Compile>
   </ItemGroup>
   <ItemGroup>
     <None Include="App.config" />
@@ -142,6 +157,8 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Assets\logo.png" Condition="Exists('Assets\logo.png')" />
+    <EmbeddedResource Include="Assets\eyeopen.png" />
+    <EmbeddedResource Include="Assets\eyeclose.png" />
     <EmbeddedResource Include="Forms\LoginForm.resx">
       <DependentUpon>LoginForm.vb</DependentUpon>
     </EmbeddedResource>

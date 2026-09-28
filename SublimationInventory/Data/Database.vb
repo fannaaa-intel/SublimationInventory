@@ -85,11 +85,19 @@ Namespace Data
     CONSTRAINT FK_Tx_Item FOREIGN KEY (ItemId) REFERENCES Items(ItemId)
 ) ENGINE=InnoDB;"
 
+            ' Added in the Settings revision - created on start-up so older databases upgrade themselves.
+            Dim settingsDdl =
+"CREATE TABLE IF NOT EXISTS Settings(
+    SettingKey VARCHAR(64) NOT NULL PRIMARY KEY,
+    SettingValue VARCHAR(500) NULL
+) ENGINE=InnoDB;"
+
             Using conn = GetConnection()
                 conn.Open()
                 Exec(conn, usersDdl)
                 Exec(conn, itemsDdl)
                 Exec(conn, txDdl)
+                Exec(conn, settingsDdl)
             End Using
         End Sub
 

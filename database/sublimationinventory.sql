@@ -1,4 +1,4 @@
--- =====================================================================
+﻿-- =====================================================================
 -- Sublimation Inventory - full database schema (MySQL / MariaDB, XAMPP)
 --
 -- Import this in phpMyAdmin to create the database from scratch.
@@ -85,6 +85,14 @@ CREATE TABLE IF NOT EXISTS `stocktransactions` (
   KEY `IX_Tx_Date` (`TransactionDate`),
   CONSTRAINT `FK_Tx_Item` FOREIGN KEY (`ItemId`)
     REFERENCES `items` (`ItemId`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- System settings (business profile, stock level rules, last backup).
+-- The app also creates this table on start-up, so older databases upgrade themselves.
+CREATE TABLE IF NOT EXISTS `settings` (
+  `SettingKey`   VARCHAR(64)  NOT NULL,
+  `SettingValue` VARCHAR(500) DEFAULT NULL,
+  PRIMARY KEY (`SettingKey`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 COMMIT;

@@ -1,0 +1,64 @@
+Imports System.IO
+Imports MySql.Data.MySqlClient
+Imports SublimationInventory.Data
+
+Namespace Services
+    ''' <summary>Full database dump via mysqldump (ships with XAMPP).</summary>
+    Public Module BackupService
+
+        ''' <summary>mysqldump.exe from XAMPP or PATH, or Nothing.</summary>
+        Public Function FindMySqlDump() As String
+            Dim candidates As New List(Of String) From {
+                "C:\xampp\mysql\bin\mysqldump.exe",
+                "D:\xampp\mysql\bin\mysqldump.exe"}
+            For Each folder In If(Environment.GetEnvironmentVariable("PATH"), "").Split(";"c)
+                If folder.Trim() <> "" Then candidates.Add(Path.Combine(folder.Trim(), "mysqldump.exe"))
+            Next
+            Return candidates.FirstOrDefault(Function(p)
+                                                 Try
+                                                     Return File.Exists(p)
+                                                 Catch
+                                                     Return False
+                                                 End Try
+                                             End Function)
+        End Function
+
+        ''' <summary>Writes a full dump (structure + data) to targetFile. Returns Nothing on success, else a readable error.</summary>
+        Public Function Run(targetFile As String) As String
+            Dim exe = FindMySqlDump()
+            If exe Is Nothing Then
+                Return "mysqldump.exe was not found. It is normally in C:\xampp\mysql\bin." & vbCrLf &
+                       "You can also export from phpMyAdmin: Export > Custom > Structure and data."
+            End If
+
+            Dim cs As New MySqlConnectionStringBuilder(Database.ConnectionString)
+            Dim psi As New ProcessStartInfo(exe) With {
+                .Arguments = String.Format("--host={0} --port={1} --user={2} --single-transaction --routines --add-drop-table " &
+                                           "--default-character-set=utf8mb4 --result-file=""{3}"" {4}",
+                                           cs.Server, cs.Port, cs.UserID, targetFile, cs.Database),
+                .UseShellExecute = False, .CreateNoWindow = True,
+                .RedirectStandardError = True, .RedirectStandardOutput = True}
+            ' Password via the environment, not the command line (which other processes can read).
+            If Not String.IsNullOrEmpty(cs.Password) Then psi.EnvironmentVariables("MYSQL_PWD") = cs.Password
+
+            Try
+                Using p = Process.Start(psi)
+                    Dim errText = p.StandardError.ReadToEndAsync()
+                    p.StandardOutput.ReadToEnd()
+                    If Not p.WaitForExit(120000) Then
+                        Try : p.Kill() : Catch : End Try
+                        Return "The backup took longer than 2 minutes and was stopped."
+                    End If
+                    If p.ExitCode <> 0 Then Return "mysqldump reported an error:" & vbCrLf & errText.Result.Trim()
+                End Using
+            Catch ex As Exception
+                Return "The backup could not be started: " & ex.Message
+            End Try
+
+            If Not File.Exists(targetFile) OrElse New FileInfo(targetFile).Length = 0 Then
+                Return "The backup file was not written."
+            End If
+            Return Nothing
+        End Function
+    End Module
+End Namespace

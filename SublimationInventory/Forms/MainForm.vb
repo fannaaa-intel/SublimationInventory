@@ -10,7 +10,7 @@ Namespace Forms
     Public Class MainForm
         Inherits Form
 
-        Private ReadOnly _user As User
+        Private _user As User
         Private contentPanel As Panel
         Private ReadOnly navButtons As New List(Of NavButton)()
         Private _sidebar As Panel
@@ -49,8 +49,8 @@ Namespace Forms
             contentPanel.BringToFront()
 
             ' Nav order + labels must match the spec exactly.
-            Dim labels = New String() {"Dashboard", "Stock In/Out", "Supplies", "Reports"}
-            Dim glyphs = New String() {"Dashboard", "Stock", "Supplies", "Reports"}
+            Dim labels = New String() {"Dashboard", "Stock In/Out", "Supplies", "Reports", "Settings"}
+            Dim glyphs = New String() {"Dashboard", "Stock", "Supplies", "Reports", "Settings"}
             Dim y = LogoTop + LogoSize + 66
             For i = 0 To labels.Length - 1
                 Dim nb As New NavButton With {.Text = labels(i), .Glyph = glyphs(i), .Left = 0, .Top = y,
@@ -61,7 +61,7 @@ Namespace Forms
                 y += 58
             Next
 
-            Dim btnLogout As New NavButton With {.Text = "Sign Out", .Dock = DockStyle.Bottom, .Tag = "Logout",
+            Dim btnLogout As New NavButton With {.Text = "Log Out", .Dock = DockStyle.Bottom, .Tag = "Logout",
                                                  .Danger = True, .Height = 62}
             AddHandler btnLogout.Click, Sub(s, ev) DoLogout()
             _sidebar.Controls.Add(btnLogout)
@@ -86,7 +86,7 @@ Namespace Forms
             ' Who is signed in, kept small underneath the brand.
             Dim nameText = If(String.IsNullOrWhiteSpace(_user.FullName), _user.Username, _user.FullName)
             Using f = Theme.AppFont(8.5F)
-                TextRenderer.DrawText(g, "Signed in as " & nameText, f,
+                TextRenderer.DrawText(g, "Logged in as " & nameText, f,
                                       New Rectangle(8, cy + d + 36, SidebarWidth - 16, 18),
                                       Theme.TextOnNavy, TextFormatFlags.HorizontalCenter Or TextFormatFlags.EndEllipsis Or
                                       TextFormatFlags.NoPrefix)
@@ -95,13 +95,25 @@ Namespace Forms
 
         Private Sub ShowScreen(name As String)
             contentPanel.SuspendLayout()
+            ' Dispose the old screen - Controls.Clear() alone leaks its grids, fonts and handles.
+            Dim old = contentPanel.Controls.Cast(Of Control)().ToList()
             contentPanel.Controls.Clear()
+            For Each c In old
+                c.Dispose()
+            Next
             Dim ctrl As Control = Nothing
             Select Case name
                 Case "Dashboard" : ctrl = New DashboardControl()
                 Case "Stock In/Out" : ctrl = New StockInOutControl()
                 Case "Supplies" : ctrl = New SuppliesControl()
                 Case "Reports" : ctrl = New ReportsControl()
+                Case "Settings"
+                    Dim sc As New SettingsControl(_user)
+                    AddHandler sc.ProfileChanged, Sub(u)
+                                                      _user = u
+                                                      _sidebar.Invalidate()
+                                                  End Sub
+                    ctrl = sc
             End Select
             If ctrl IsNot Nothing Then
                 ctrl.Dock = DockStyle.Fill
@@ -115,10 +127,13 @@ Namespace Forms
         End Sub
 
         Private Sub DoLogout()
-            If Not AppModal.Confirm(Me, "Sign out?", "You'll be returned to the login screen.", "Sign Out") Then Return
+            If Not AppModal.Confirm(Me, "Log out?", "You'll be returned to the login screen.", "Log Out") Then Return
             Me.Hide()
             Using login As New LoginForm()
                 If login.ShowDialog() = DialogResult.OK Then
+                    ' Whoever logs in now owns the session - refresh the sidebar name.
+                    _user = login.AuthenticatedUser
+                    _sidebar.Invalidate()
                     Me.Show()
                     ShowScreen("Dashboard")
                 Else

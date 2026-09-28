@@ -138,9 +138,11 @@ Namespace Forms
             gridLow.Columns.Add("OnHand", "On Hand")
             gridLow.Columns.Add("Reorder", "Reorder At")
             gridLow.Columns.Add("Short", "Shortfall")
-            UiHelpers.SetMinColumnWidths(gridLow, 190, 170, 90, 100, 90)
+            gridLow.Columns.Add("Status", "Status")
+            UiHelpers.SetMinColumnWidths(gridLow, 190, 150, 90, 100, 90, 130)
             UiHelpers.AlignRight(gridLow, "OnHand", "Reorder", "Short")
-            UiHelpers.SetFillWeights(gridLow, 34, 28, 13, 13, 12)
+            UiHelpers.SetFillWeights(gridLow, 30, 22, 12, 12, 11, 13)
+            UiHelpers.UsePillColumn(gridLow, "Status")
             For Each c As DataGridViewColumn In gridLow.Columns
                 c.SortMode = DataGridViewColumnSortMode.Automatic
             Next
@@ -151,9 +153,11 @@ Namespace Forms
 
         Private Sub LoadLowStock()
             gridLow.Rows.Clear()
-            For Each s In InventoryService.GetLowStockItems()
-                gridLow.Rows.Add(s.Item.Name, s.Item.Category, s.OnHand, s.Item.ReorderThreshold,
-                                 Math.Max(0, s.Item.ReorderThreshold - s.OnHand))
+            ' Most urgent first: Out of Stock, then Critical, then Low.
+            For Each s In InventoryService.GetLowStockItems().OrderBy(Function(x) CInt(x.Status)).ThenBy(Function(x) x.Item.Name)
+                Dim idx = gridLow.Rows.Add(s.Item.Name, s.Item.Category, s.OnHand, s.Item.ReorderThreshold,
+                                           Math.Max(0, s.Item.ReorderThreshold - s.OnHand), StockLevels.Label(s.Status))
+                UiHelpers.SetPill(gridLow.Rows(idx), "Status", Theme.StatusPill(s.Status))
             Next
             ' A fake data row would be exported and sorted like real data - show an overlay instead.
             UiHelpers.ShowEmptyMessage(gridLow,
@@ -213,7 +217,13 @@ Namespace Forms
                                              .Margin = New Padding(16, 0, 0, 0)}
             Dim btnApply As New Button With {.Text = "Apply", .Size = New Size(84, 34), .Margin = New Padding(0, 2, 10, 0)}
             UiHelpers.StyleAccentButton(btnApply)
-            AddHandler btnApply.Click, Sub(s, e) LoadMovement()
+            AddHandler btnApply.Click, Sub(s, e)
+                                           If dtMoveFrom.Value.Date > dtMoveTo.Value.Date Then
+                                               Toast.Notify(Me, ModalKind.Warning, "Check the dates", "The From date is after the To date.")
+                                               Return
+                                           End If
+                                           LoadMovement()
+                                       End Sub
             Dim btnPrintMove As New Button With {.Text = "Print Report", .Size = New Size(126, 34), .Margin = New Padding(0, 2, 10, 0)}
             UiHelpers.StyleAccentButton(btnPrintMove)
             AddHandler btnPrintMove.Click, Sub(s, e) ReportExporter.Preview(Me, gridMove, "Stock Movement Report", MovementSubtitle())
@@ -237,6 +247,7 @@ Namespace Forms
             UiHelpers.SetMinColumnWidths(gridMove, 110, 170, 70, 70, 130, 160)
             UiHelpers.AlignRight(gridMove, "Qty", "Balance")
             UiHelpers.SetFillWeights(gridMove, 15, 24, 10, 9, 17, 25)
+            gridMove.Columns("Date").DefaultCellStyle.Format = "MMM d, yyyy"
 
             page.Controls.Add(WrapInCard(gridMove))
             page.Controls.Add(bar)
@@ -287,7 +298,7 @@ Namespace Forms
 
             For Each t In TransactionRepository.Query(itemId:=itemId, type:=type, fromDate:=dtMoveFrom.Value, toDate:=dtMoveTo.Value)
                 Dim detail = If(t.Type = "In", t.Source, t.Reason)
-                Dim idx = gridMove.Rows.Add(t.TransactionDate.ToString("MMM d, yyyy"), t.ItemName, t.Type, t.Quantity,
+                Dim idx = gridMove.Rows.Add(t.TransactionDate, t.ItemName, t.Type, t.Quantity,
                                             If(balAfter.ContainsKey(t.TransactionId), balAfter(t.TransactionId), 0), detail)
                 gridMove.Rows(idx).Cells("Type").Style.ForeColor = If(t.Type = "Out", Theme.DangerRed, Theme.OkGreen)
                 gridMove.Rows(idx).Cells("Type").Style.Font = Theme.AppFont(10.5F, FontStyle.Bold)
@@ -339,6 +350,8 @@ Namespace Forms
             UiHelpers.SetMinColumnWidths(gridValue, 220, 100, 120, 130)
             UiHelpers.AlignRight(gridValue, "OnHand", "Cost", "Value")
             UiHelpers.SetFillWeights(gridValue, 44, 16, 19, 21)
+            gridValue.Columns("Cost").DefaultCellStyle.Format = UiHelpers.MoneyFormat
+            gridValue.Columns("Value").DefaultCellStyle.Format = UiHelpers.MoneyFormat
 
             page.Controls.Add(WrapInCard(gridValue))
             page.Controls.Add(footer)
@@ -349,7 +362,7 @@ Namespace Forms
             gridValue.Rows.Clear()
             Dim total As Decimal = 0
             For Each s In InventoryService.GetItemsWithStock()
-                gridValue.Rows.Add(s.Item.Name, s.OnHand, UiHelpers.Money(s.Item.UnitCost), UiHelpers.Money(s.StockValue))
+                gridValue.Rows.Add(s.Item.Name, s.OnHand, s.Item.UnitCost, s.StockValue)
                 total += s.StockValue
             Next
             lblGrandTotal.Text = "Total inventory value:   " & UiHelpers.Money(total)

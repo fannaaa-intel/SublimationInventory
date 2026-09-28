@@ -14,13 +14,19 @@ Namespace Forms
         Private txtUser As TextBox
         Private txtPass As TextBox
         Private lblError As Label
+        Private lblCaps As Label
 
         Public Sub New()
             InitializeComponent()
         End Sub
 
+        Private Sub UpdateCapsHint()
+            lblCaps.Visible = Control.IsKeyLocked(Keys.CapsLock)
+            lblCaps.Left = txtPass.Right - lblCaps.Width
+        End Sub
+
         Private Sub InitializeComponent()
-            Me.Text = "RJA Sportswear Inventory - Sign In"
+            Me.Text = "RJA Sportswear Inventory - Log In"
             Me.StartPosition = FormStartPosition.CenterScreen
             Me.FormBorderStyle = FormBorderStyle.FixedSingle
             Me.MaximizeBox = False
@@ -41,26 +47,38 @@ Namespace Forms
 
             Dim title As New Label With {.Text = "Welcome back", .Font = Theme.AppFont(18.0F, FontStyle.Bold),
                                          .ForeColor = Theme.TextDark, .AutoSize = True, .Location = New Point(48, 76)}
-            Dim subtitle As New Label With {.Text = "Sign in to manage your inventory", .Font = Theme.AppFont(10.0F),
+            Dim subtitle As New Label With {.Text = "Log in to manage your inventory", .Font = Theme.AppFont(10.0F),
                                             .ForeColor = Theme.TextMuted, .AutoSize = True, .Location = New Point(48, 112)}
             rightPane.Controls.Add(title)
             rightPane.Controls.Add(subtitle)
 
             rightPane.Controls.Add(New Label With {.Text = "Username", .ForeColor = Theme.TextDark, .AutoSize = True, .Location = New Point(48, 168)})
             txtUser = New TextBox With {.Location = New Point(48, 192), .Width = 340, .Font = Theme.AppFont(11.0F),
-                                        .BorderStyle = BorderStyle.FixedSingle, .BackColor = Theme.CardBg}
+                                        .BorderStyle = BorderStyle.FixedSingle, .BackColor = Theme.CardBg, .MaxLength = 50}
             rightPane.Controls.Add(txtUser)
 
             rightPane.Controls.Add(New Label With {.Text = "Password", .ForeColor = Theme.TextDark, .AutoSize = True, .Location = New Point(48, 236)})
             txtPass = New TextBox With {.Location = New Point(48, 260), .Width = 340, .Font = Theme.AppFont(11.0F),
                                         .BorderStyle = BorderStyle.FixedSingle, .BackColor = Theme.CardBg,
-                                        .UseSystemPasswordChar = True}
+                                        .UseSystemPasswordChar = True, .MaxLength = 100}
             rightPane.Controls.Add(txtPass)
+            PasswordToggle.Attach(txtPass)
 
-            lblError = New Label With {.ForeColor = Theme.DangerRed, .AutoSize = True, .Location = New Point(48, 300), .Text = ""}
+            ' Caps Lock is the usual reason a correct password is "wrong" - say so up front.
+            lblCaps = New Label With {.ForeColor = Theme.WarnAmber, .AutoSize = True, .Font = Theme.AppFont(8.75F, FontStyle.Bold),
+                                      .Location = New Point(248, 238), .Text = "Caps Lock is on", .Visible = False}
+            rightPane.Controls.Add(lblCaps)
+            AddHandler txtPass.KeyUp, Sub() UpdateCapsHint()
+            AddHandler txtPass.Enter, Sub() UpdateCapsHint()
+            AddHandler txtPass.Leave, Sub() lblCaps.Visible = False
+            AddHandler txtUser.TextChanged, Sub() lblError.Text = ""
+            AddHandler txtPass.TextChanged, Sub() lblError.Text = ""
+
+            lblError = New Label With {.ForeColor = Theme.DangerRed, .AutoSize = True, .Location = New Point(48, 300), .Text = "",
+                                       .Font = Theme.AppFont(9.5F, FontStyle.Bold)}
             rightPane.Controls.Add(lblError)
 
-            Dim btnLogin As New Button With {.Text = "Sign In", .Location = New Point(48, 328), .Width = 340}
+            Dim btnLogin As New Button With {.Text = "Log In", .Location = New Point(48, 328), .Width = 340}
             UiHelpers.StyleAccentButton(btnLogin)
             AddHandler btnLogin.Click, AddressOf OnLogin
             rightPane.Controls.Add(btnLogin)
@@ -111,8 +129,9 @@ Namespace Forms
 
             Dim user = AuthService.Authenticate(u, p)
             If user Is Nothing Then
-                lblError.Text = "Invalid username or password."
+                ' Clear first: clearing fires TextChanged, which would wipe the message.
                 txtPass.Clear()
+                lblError.Text = "Invalid username or password."
                 txtPass.Focus()
                 Return
             End If

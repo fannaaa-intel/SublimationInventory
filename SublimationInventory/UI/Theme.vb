@@ -24,7 +24,8 @@ Namespace UI
         ' ---------- Text ----------
         Public ReadOnly TextDark As Color = Color.FromArgb(28, 29, 56)
         Public ReadOnly TextLight As Color = Color.FromArgb(247, 245, 238)
-        Public ReadOnly TextMuted As Color = Color.FromArgb(128, 126, 140)
+        ' Darkened from (128,126,140): the old grey was ~3.9:1 on cream, below the 4.5:1 readability bar.
+        Public ReadOnly TextMuted As Color = Color.FromArgb(92, 90, 108)
         Public ReadOnly TextOnNavy As Color = Color.FromArgb(198, 196, 214)     ' muted text on navy
 
         ' ---------- Lines ----------
@@ -48,6 +49,44 @@ Namespace UI
         Public ReadOnly ChartFill As Color = Color.FromArgb(38, 198, 160, 68)
         Public ReadOnly ChartGrid As Color = Color.FromArgb(228, 222, 206)
         Public ReadOnly ChartBar As Color = Color.FromArgb(58, 60, 118)
+
+        ' ---------- Field validation ----------
+        Public ReadOnly ErrorBg As Color = Color.FromArgb(253, 236, 234)
+
+        ''' <summary>Pill colours for each stock level - strong text on a pale tint so both read clearly.</summary>
+        Public Function StatusPill(s As Models.StockStatus) As Pill
+            Select Case s
+                Case Models.StockStatus.OutOfStock : Return New Pill(DangerRed, Color.White, s)
+                Case Models.StockStatus.Critical : Return New Pill(Color.FromArgb(248, 214, 210), Color.FromArgb(160, 34, 30), s)
+                Case Models.StockStatus.Low : Return New Pill(Color.FromArgb(252, 233, 200), Color.FromArgb(140, 80, 8), s)
+                Case Models.StockStatus.High : Return New Pill(Color.FromArgb(218, 227, 248), Color.FromArgb(36, 58, 138), s)
+                Case Models.StockStatus.NoLevel : Return New Pill(Color.FromArgb(230, 230, 236), Color.FromArgb(60, 60, 78), s)
+                Case Else : Return New Pill(Color.FromArgb(215, 238, 222), Color.FromArgb(28, 104, 60), s)
+            End Select
+        End Function
+
+        ''' <summary>Solid swatch colour for a stock level in charts and legends.</summary>
+        Public Function StatusSwatch(s As Models.StockStatus) As Color
+            Select Case s
+                Case Models.StockStatus.OutOfStock : Return DangerRed
+                Case Models.StockStatus.Critical : Return Color.FromArgb(230, 104, 74)
+                Case Models.StockStatus.Low : Return WarnAmber
+                Case Models.StockStatus.High : Return Color.FromArgb(70, 96, 178)
+                Case Models.StockStatus.NoLevel : Return Color.FromArgb(160, 158, 172)
+                Case Else : Return OkGreen
+            End Select
+        End Function
+
+        ''' <summary>Colour for a stock level written as plain text on a light surface (never white).</summary>
+        Public Function StatusText(s As Models.StockStatus) As Color
+            If s = Models.StockStatus.OutOfStock Then Return DangerRed
+            Return StatusPill(s).Fore
+        End Function
+
+        Public Function TypePill(type As String) As Pill
+            If type = "Out" Then Return New Pill(Color.FromArgb(248, 218, 216), Color.FromArgb(160, 34, 30), 1)
+            Return New Pill(Color.FromArgb(215, 238, 222), Color.FromArgb(28, 104, 60), 0)
+        End Function
 
         Public Const FontName As String = "Segoe UI"
 
@@ -90,4 +129,17 @@ Namespace UI
             Return Color.FromArgb(c.A, CInt(c.R * k), CInt(c.G * k), CInt(c.B * k))
         End Function
     End Module
+
+    ''' <summary>Colours for a rounded status badge drawn inside a grid cell. Rank drives sorting.</summary>
+    Public Class Pill
+        Public ReadOnly Back As Color
+        Public ReadOnly Fore As Color
+        Public ReadOnly Rank As Integer
+
+        Public Sub New(back As Color, fore As Color, rank As Integer)
+            Me.Back = back
+            Me.Fore = fore
+            Me.Rank = rank
+        End Sub
+    End Class
 End Namespace

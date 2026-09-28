@@ -1,6 +1,7 @@
 ﻿Imports System.Drawing
 Imports System.Drawing.Printing
 Imports System.Windows.Forms
+Imports SublimationInventory.Services
 
 Namespace UI
     ''' <summary>
@@ -36,6 +37,13 @@ Namespace UI
         Private ReadOnly _fontHeader As Font = New Font("Segoe UI", 8.5F, FontStyle.Bold)
         Private ReadOnly _fontBody As Font = New Font("Segoe UI", 8.5F, FontStyle.Regular)
         Private ReadOnly _fontFooter As Font = New Font("Segoe UI", 7.5F, FontStyle.Regular)
+        Private ReadOnly _fontBusiness As Font = New Font("Segoe UI", 11.0F, FontStyle.Bold)
+
+        Private ReadOnly _business As String = AppSettings.BusinessName
+        ''' <summary>Address and contact number joined on one line; "" when neither is set.</summary>
+        Private ReadOnly _businessLine As String =
+            String.Join("   |   ", New String() {AppSettings.BusinessAddress, AppSettings.BusinessContact}.
+                                   Where(Function(x) Not String.IsNullOrWhiteSpace(x)))
 
         Private Sub New(title As String, subtitle As String, grid As DataGridView)
             _title = title
@@ -57,7 +65,7 @@ Namespace UI
                 If row.IsNewRow Then Continue For
                 Dim vals(cols.Count - 1) As String
                 For i = 0 To cols.Count - 1
-                    vals(i) = Convert.ToString(row.Cells(cols(i).Index).Value)
+                    vals(i) = Convert.ToString(row.Cells(cols(i).Index).FormattedValue)
                 Next
                 _rows.Add(vals)
             Next
@@ -160,6 +168,14 @@ Namespace UI
             ' ---- page header (first page carries the full masthead) ----
             Dim y As Single = MarginTop
             If _pageNumber = 1 Then
+                ' Business masthead from Settings, so the printout identifies the shop.
+                g.DrawString(_business, _fontBusiness, Brushes.Black, left, y)
+                y += 20
+                If _businessLine <> "" Then
+                    g.DrawString(_businessLine, _fontSubtitle, Brushes.DimGray, left, y)
+                    y += 16
+                End If
+                y += 6
                 g.DrawString(_title, _fontTitle, Brushes.Black, left, y)
                 y += 26
                 If Not String.IsNullOrWhiteSpace(_subtitle) Then
@@ -223,7 +239,7 @@ Namespace UI
 
             ' ---- footer ----
             Dim footerY = e.PageSettings.PaperSize.Height - MarginBottom + 14
-            g.DrawString("Sublimation Inventory", _fontFooter, Brushes.DimGray, left, footerY)
+            g.DrawString(_business & " - Inventory Management System", _fontFooter, Brushes.DimGray, left, footerY)
             Dim pageText = String.Format("Page {0} of {1}", _pageNumber, Math.Max(_totalPages, _pageNumber))
             Dim pw = g.MeasureString(pageText, _fontFooter).Width
             g.DrawString(pageText, _fontFooter, Brushes.DimGray, right - pw, footerY)

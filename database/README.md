@@ -9,7 +9,7 @@ MySQL / MariaDB (XAMPP). Database name: `sublimationinventory`.
 | `backup_2026-09-04.sql` | **Yes — moving machines or restoring** | Full dump **with data**: 21 items + the `Inventory` login. The only file here that carries actual rows. Import into an empty `sublimationinventory` database. |
 | `insert_items.sql` | Only to add the 21 starter supplies | `INSERT`s for the item list, nothing else. Running it twice duplicates rows. |
 | `rebuild_sublimationinventory.sql` | **After a crash / corruption** | Same schema, but **drops** the three tables first and seeds a working `Inventory` / `1234` login, so the app is usable straight from SQL with no first run needed. Destroys existing rows — read the warning at the top. |
-| `sublimationinventory.sql` | **Yes, for a normal setup** | Full schema: `users`, `items`, `stocktransactions`, keys and the foreign key. Creates nothing if the tables already exist, and seeds no user. |
+| `sublimationinventory.sql` | **Yes, for a normal setup** | Full schema: `users`, `items`, `stocktransactions`, `settings`, keys and the foreign key. Creates nothing if the tables already exist, and seeds no user. |
 | `items.sql` | No | The original phpMyAdmin export. **Only** the `items` table. Kept for reference. |
 
 Importing `items.sql` on its own leaves you unable to sign in (no `users`
@@ -79,6 +79,17 @@ C:\xampp\mysql\bin\mysqldump.exe -u root sublimationinventory > backup_YYYY-MM-D
 Keep copies off this machine, and always stop MySQL from the XAMPP Control
 Panel before shutting Windows down — killing the server mid-write is the
 usual cause of InnoDB corruption.
+
+## Settings table
+
+`settings` is a key/value table behind the **Settings** screen (business
+profile printed on reports, Critical/High stock thresholds, last backup time).
+The app creates it automatically on start-up, so an older database needs no
+manual change. Missing rows fall back to defaults (Critical at 50% of the
+reorder level, High above 3x).
+
+Backups can also be made from **Settings > Database Backup > Back Up Now**,
+which runs XAMPP's `mysqldump` for you.
 
 ## Default account
 

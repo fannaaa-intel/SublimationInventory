@@ -14,6 +14,7 @@ Namespace Forms
         Private txtSearch As TextBox
         Private cmbCategoryFilter, cmbStatusFilter As ComboBox
         Private lblCount As Label
+        Private chips As FlowLayoutPanel
 
         ''' <summary>All items with computed stock, loaded once then filtered in memory.</summary>
         Private _all As New List(Of ItemStock)()
@@ -26,10 +27,11 @@ Namespace Forms
         End Sub
 
         Private Sub Build()
-            Dim root As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 4, .BackColor = Theme.ContentBg}
+            Dim root As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 5, .BackColor = Theme.ContentBg}
             root.RowStyles.Add(New RowStyle(SizeType.Absolute, 46))    ' title
             root.RowStyles.Add(New RowStyle(SizeType.Absolute, 52))    ' action buttons
             root.RowStyles.Add(New RowStyle(SizeType.Absolute, 58))    ' filter strip
+            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 52))    ' stock level summary chips
             root.RowStyles.Add(New RowStyle(SizeType.Percent, 100))    ' grid
             Me.Controls.Add(root)
 
@@ -63,7 +65,7 @@ Namespace Forms
             frow.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))        ' "Category"
             frow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 190))   ' category combo
             frow.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))        ' "Status"
-            frow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 130))   ' status combo
+            frow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 200))   ' status combo
             frow.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))    ' spacer
             frow.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))        ' result count
             filterCard.Controls.Add(frow)
@@ -82,10 +84,14 @@ Namespace Forms
             frow.Controls.Add(cmbCategoryFilter, 3, 0)
 
             frow.Controls.Add(FilterLabel("Status"), 4, 0)
-            cmbStatusFilter = New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 124,
+            cmbStatusFilter = New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 194,
                                                  .Font = Theme.AppFont(10.0F), .Anchor = AnchorStyles.Left,
-                                                 .Margin = New Padding(0)}
-            cmbStatusFilter.Items.AddRange(New Object() {"All", "Low stock", "In stock", "Out of stock"})
+                                                 .Margin = New Padding(0), .MaxDropDownItems = 10}
+            cmbStatusFilter.Items.Add(AllStatuses)
+            cmbStatusFilter.Items.Add(NeedsReorderFilter)
+            For Each st In StatusOrder
+                cmbStatusFilter.Items.Add(StockLevels.Label(st))
+            Next
             cmbStatusFilter.SelectedIndex = 0
             AddHandler cmbStatusFilter.SelectedIndexChanged, Sub(s, e) ApplyFilters()
             frow.Controls.Add(cmbStatusFilter, 5, 0)
@@ -94,6 +100,11 @@ Namespace Forms
                                        .Anchor = AnchorStyles.Right, .BackColor = Color.Transparent, .Margin = New Padding(0)}
             frow.Controls.Add(lblCount, 7, 0)
             root.Controls.Add(filterCard, 0, 2)
+
+            ' ---- stock level summary: one clickable chip per level ----
+            chips = New FlowLayoutPanel With {.Dock = DockStyle.Fill, .BackColor = Theme.ContentBg, .WrapContents = False,
+                                              .Padding = New Padding(0, 10, 0, 0), .Margin = New Padding(0)}
+            root.Controls.Add(chips, 0, 3)
 
             ' ---- grid ----
             Dim card As New RoundedPanel With {.Dock = DockStyle.Fill, .FillColor = Theme.CardBg, .BackColor = Theme.ContentBg, .Padding = New Padding(10)}
@@ -106,17 +117,68 @@ Namespace Forms
             grid.Columns.Add("Reorder", "Reorder At")
             grid.Columns.Add("Cost", "Unit Cost")
             grid.Columns.Add("Status", "Status")
-            UiHelpers.SetMinColumnWidths(grid, 180, 190, 80, 90, 100, 110, 90)
+            UiHelpers.SetMinColumnWidths(grid, 180, 140, 70, 100, 116, 110, 136)
             UiHelpers.AlignRight(grid, "OnHand", "Reorder", "Cost")
             ' Fill mode splits surplus width by weight - without this the name column
             ' swallows it all and Category truncates.
-            UiHelpers.SetFillWeights(grid, 26, 24, 10, 9, 10, 11, 10)
+            UiHelpers.SetFillWeights(grid, 26, 19, 8, 10, 10, 11, 16)
+            ' Numbers stay numbers so the columns sort numerically; the grid formats them.
+            grid.Columns("Cost").DefaultCellStyle.Format = UiHelpers.MoneyFormat
+            grid.Columns("OnHand").DefaultCellStyle.Format = "N0"
+            grid.Columns("Reorder").DefaultCellStyle.Format = "N0"
+            grid.Columns("Reorder").DefaultCellStyle.NullValue = "—"   ' 0 = not set
+            grid.Columns("Status").ToolTipText = "Critical, Low and High are measured against each item's reorder level (see Settings)."
+            UiHelpers.UsePillColumn(grid, "Status")
             For Each c As DataGridViewColumn In grid.Columns
                 c.SortMode = DataGridViewColumnSortMode.Automatic
             Next
-            AddHandler grid.CellDoubleClick, Sub(s, e) OnEdit(s, e)
+            ' Ignore header double-clicks - they used to open whichever row was last selected.
+            AddHandler grid.CellDoubleClick, Sub(s, e)
+                                                 If e.RowIndex >= 0 Then OnEdit(s, e)
+                                             End Sub
             card.Controls.Add(grid)
-            root.Controls.Add(card, 0, 3)
+            root.Controls.Add(card, 0, 4)
+        End Sub
+
+        Private Const AllStatuses As String = "All stock levels"
+        Private Const NeedsReorderFilter As String = "Needs reorder (Out/Critical/Low)"
+        Private Shared ReadOnly StatusOrder As StockStatus() = {
+            StockStatus.OutOfStock, StockStatus.Critical, StockStatus.Low,
+            StockStatus.Normal, StockStatus.High, StockStatus.NoLevel}
+
+        ''' <summary>Rebuilds the summary chips: count per stock level, click to filter.</summary>
+        Private Sub RefreshChips()
+            chips.SuspendLayout()
+            For Each c As Control In chips.Controls.Cast(Of Control)().ToList()
+                c.Dispose()
+            Next
+            chips.Controls.Clear()
+            For Each st In StatusOrder
+                Dim n = _all.Where(Function(s) s.Status = st).Count()
+                Dim pill = Theme.StatusPill(st)
+                Dim label = StockLevels.Label(st)
+                Dim active = Convert.ToString(cmbStatusFilter.SelectedItem) = label
+                Dim b As New Button With {.Text = String.Format("{0}   {1}", label, n), .AutoSize = True, .FlatStyle = FlatStyle.Flat,
+                                          .BackColor = pill.Back, .ForeColor = pill.Fore, .Height = 32,
+                                          .Font = Theme.AppFont(9.5F, FontStyle.Bold), .Cursor = Cursors.Hand,
+                                          .Margin = New Padding(0, 0, 8, 0), .Padding = New Padding(8, 0, 8, 0), .TabStop = False}
+                b.FlatAppearance.BorderSize = If(active, 2, 0)
+                b.FlatAppearance.BorderColor = pill.Fore
+                b.FlatAppearance.MouseOverBackColor = Theme.Shift(pill.Back, -0.06F)
+                AddHandler b.Click, Sub()
+                                        ' Clicking the active chip again clears the filter. Deferred, because
+                                        ' re-filtering rebuilds (disposes) the very chip being clicked.
+                                        Dim target = If(active, AllStatuses, label)
+                                        Me.BeginInvoke(New Action(Sub() cmbStatusFilter.SelectedItem = target))
+                                    End Sub
+                chips.Controls.Add(b)
+            Next
+            Dim guide As New Label With {.AutoSize = True, .ForeColor = Theme.TextMuted, .Font = Theme.AppFont(9.0F),
+                                         .Margin = New Padding(8, 8, 0, 0),
+                                         .Text = String.Format("Critical: {0}% of reorder level or less  |  High: over {1:0.#}x",
+                                                               AppSettings.CriticalPercent, AppSettings.HighMultiplier)}
+            chips.Controls.Add(guide)
+            chips.ResumeLayout()
         End Sub
 
         Private Function FilterLabel(text As String) As Label
@@ -170,34 +232,33 @@ Namespace Forms
                 view = view.Where(Function(s) If(String.IsNullOrWhiteSpace(s.Item.Category), "Uncategorised", s.Item.Category) = cat)
             End If
 
-            Select Case status
-                Case "Low stock" : view = view.Where(Function(s) s.IsLowStock)
-                Case "In stock" : view = view.Where(Function(s) s.OnHand > 0)
-                Case "Out of stock" : view = view.Where(Function(s) s.OnHand <= 0)
-            End Select
+            If status = NeedsReorderFilter Then
+                view = view.Where(Function(s) StockLevels.NeedsReorder(s.Status))
+            ElseIf Not String.IsNullOrEmpty(status) AndAlso status <> AllStatuses Then
+                view = view.Where(Function(s) StockLevels.Label(s.Status) = status)
+            End If
 
-            Dim rows = view.ToList()
+            ' Most urgent first by default; clicking a header re-sorts.
+            Dim rows = view.OrderBy(Function(s) CInt(s.Status)).ThenBy(Function(s) s.Item.Name).ToList()
 
             grid.Rows.Clear()
             For Each s In rows
-                ' Reorder level 0 means "not set" - show a dash rather than a misleading 0.
-                Dim reorderText = If(s.Item.ReorderThreshold > 0, s.Item.ReorderThreshold.ToString(), "—")
+                ' Reorder level 0 means "not set" - a null cell shows the column's "—" rather than a misleading 0.
+                Dim reorder As Object = If(s.Item.ReorderThreshold > 0, CObj(s.Item.ReorderThreshold), Nothing)
+                Dim st = s.Status
                 Dim idx = grid.Rows.Add(s.Item.Name, s.Item.Category, s.Item.Unit, s.OnHand,
-                                        reorderText, UiHelpers.Money(s.Item.UnitCost), StatusText(s))
-                grid.Rows(idx).Tag = s.Item.ItemId
-                grid.Rows(idx).Cells("Status").Style.Font = Theme.AppFont(9.5F, FontStyle.Bold)
-
-                If s.IsLowStock Then
-                    grid.Rows(idx).DefaultCellStyle.BackColor = Theme.LowStockBg
-                    grid.Rows(idx).DefaultCellStyle.ForeColor = Theme.LowStockText
-                    grid.Rows(idx).DefaultCellStyle.SelectionBackColor = Theme.Highlight
-                    grid.Rows(idx).DefaultCellStyle.SelectionForeColor = Color.White
-                ElseIf s.OnHand <= 0 Then
-                    grid.Rows(idx).Cells("Status").Style.ForeColor = Theme.TextMuted
-                Else
-                    grid.Rows(idx).Cells("Status").Style.ForeColor = Theme.OkGreen
+                                        reorder, s.Item.UnitCost, StockLevels.Label(st))
+                Dim row = grid.Rows(idx)
+                row.Tag = s.Item.ItemId
+                UiHelpers.SetPill(row, "Status", Theme.StatusPill(st))
+                row.Cells("Status").ToolTipText = StatusExplanation(s)
+                ' On-hand figure takes the level's colour so the number itself signals urgency.
+                If st <> StockStatus.Normal AndAlso st <> StockStatus.NoLevel Then
+                    row.Cells("OnHand").Style.ForeColor = Theme.StatusText(st)
+                    row.Cells("OnHand").Style.Font = Theme.AppFont(10.5F, FontStyle.Bold)
                 End If
             Next
+            RefreshChips()
 
             lblCount.Text = If(rows.Count = _all.Count,
                                String.Format("{0} item(s)", _all.Count),
@@ -208,10 +269,23 @@ Namespace Forms
                                                 "No items match these filters."))
         End Sub
 
-        Private Function StatusText(s As ItemStock) As String
-            If s.IsLowStock Then Return "LOW"
-            If s.OnHand <= 0 Then Return "NONE"
-            Return "OK"
+        ''' <summary>Hover text that spells out why an item has its level.</summary>
+        Private Function StatusExplanation(s As ItemStock) As String
+            Dim r = s.Item.ReorderThreshold
+            Select Case s.Status
+                Case StockStatus.OutOfStock : Return "Nothing on hand."
+                Case StockStatus.NoLevel : Return "No reorder level set - edit the item to enable Low/Critical/High."
+                Case StockStatus.Critical
+                    Return String.Format("{0} on hand, at or below {1} ({2}% of reorder level {3}).", s.OnHand,
+                                         StockLevels.CriticalLimit(r, AppSettings.CriticalPercent), AppSettings.CriticalPercent, r)
+                Case StockStatus.Low : Return String.Format("{0} on hand, at or below reorder level {1}.", s.OnHand, r)
+                Case StockStatus.High
+                    Return String.Format("{0} on hand, above {1} ({2:0.#}x reorder level {3}).", s.OnHand,
+                                         StockLevels.HighLimit(r, AppSettings.HighMultiplier), AppSettings.HighMultiplier, r)
+                Case Else
+                    Return String.Format("{0} on hand, between reorder level {1} and {2}.", s.OnHand, r,
+                                         StockLevels.HighLimit(r, AppSettings.HighMultiplier))
+            End Select
         End Function
 
         Private Function SelectedItemId() As Integer
@@ -219,31 +293,38 @@ Namespace Forms
             Return Convert.ToInt32(grid.CurrentRow.Tag)
         End Function
 
+        Private Function ExistingCategories() As List(Of String)
+            Return _all.Select(Function(s) s.Item.Category).Where(Function(c) Not String.IsNullOrWhiteSpace(c)).
+                        Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+        End Function
+
         Private Sub OnAdd(sender As Object, e As EventArgs)
-            Using dlg As New ItemEditDialog(Nothing)
-                If dlg.ShowDialog() = DialogResult.OK Then
+            Using dlg As New ItemEditDialog(Nothing, _all.Select(Function(s) s.Item).ToList(), ExistingCategories())
+                If dlg.ShowDialog(Me.FindForm()) = DialogResult.OK Then
                     ItemRepository.Insert(dlg.Result)
                     ReloadAll()
+                    Toast.Notify(Me, ModalKind.Success, "Item added", String.Format("""{0}"" was added to your supplies.", dlg.Result.Name))
                 End If
             End Using
         End Sub
 
         Private Sub OnEdit(sender As Object, e As EventArgs)
             Dim id = SelectedItemId()
-            If id = 0 Then Warn("Select an item to edit.") : Return
+            If id = 0 Then Toast.Notify(Me, ModalKind.Info, "Select an item", "Click a row in the list first, then Edit.") : Return
             Dim item = ItemRepository.GetById(id)
             If item Is Nothing Then Return
-            Using dlg As New ItemEditDialog(item)
-                If dlg.ShowDialog() = DialogResult.OK Then
+            Using dlg As New ItemEditDialog(item, _all.Select(Function(s) s.Item).ToList(), ExistingCategories())
+                If dlg.ShowDialog(Me.FindForm()) = DialogResult.OK Then
                     ItemRepository.Update(dlg.Result)
                     ReloadAll()
+                    Toast.Notify(Me, ModalKind.Success, "Item updated", String.Format("Changes to ""{0}"" were saved.", dlg.Result.Name))
                 End If
             End Using
         End Sub
 
         Private Sub OnDelete(sender As Object, e As EventArgs)
             Dim id = SelectedItemId()
-            If id = 0 Then Warn("Select an item to delete.") : Return
+            If id = 0 Then Toast.Notify(Me, ModalKind.Info, "Select an item", "Click a row in the list first, then Delete.") : Return
             Dim item = ItemRepository.GetById(id)
             If item Is Nothing Then Return
 
@@ -256,10 +337,7 @@ Namespace Forms
                 Return
             End If
             ReloadAll()
-        End Sub
-
-        Private Sub Warn(msg As String)
-            AppModal.Warn(Me, msg, "Supplies")
+            Toast.Notify(Me, ModalKind.Success, "Item deleted", String.Format("""{0}"" was removed.", item.Name))
         End Sub
 
         Private Sub InitializeComponent()
@@ -280,13 +358,19 @@ Namespace Forms
         Private cmbCategory, cmbUnit As ComboBox
         Private numReorder As NumericUpDown
         Private numCost As NumericUpDown
+        Private ReadOnly _others As List(Of Item)
+        Private ReadOnly _categories As List(Of String)
+        Private ReadOnly validator As New InlineValidator()
 
         Private _drag As Boolean
         Private _dragStartScreen As Point
         Private _formStart As Point
 
-        Public Sub New(existing As Item)
+        ' allItems / categories feed the duplicate-name check and the category list.
+        Public Sub New(existing As Item, Optional allItems As List(Of Item) = Nothing, Optional categories As List(Of String) = Nothing)
             _editing = existing
+            _others = If(allItems, New List(Of Item)()).Where(Function(i) existing Is Nothing OrElse i.ItemId <> existing.ItemId).ToList()
+            _categories = If(categories, New List(Of String)())
             Build()
             If existing IsNot Nothing Then LoadExisting(existing)
         End Sub
@@ -296,7 +380,7 @@ Namespace Forms
             Me.FormBorderStyle = FormBorderStyle.None
             Me.MaximizeBox = False
             Me.MinimizeBox = False
-            Me.ClientSize = New Size(440, 430)
+            Me.ClientSize = New Size(440, 482)
             Me.BackColor = Theme.CardBg
             Me.Font = Theme.AppFont(10.0F)
             SetStyle(ControlStyles.AllPaintingInWmPaint Or ControlStyles.OptimizedDoubleBuffer, True)
@@ -337,25 +421,30 @@ Namespace Forms
             ' ---------- Body ----------
             Dim y = 92
             AddLabel("ITEM NAME", 24, y) : y += 21
-            txtName = New TextBox With {.Location = New Point(24, y), .Width = 392, .BorderStyle = BorderStyle.FixedSingle, .Font = Theme.AppFont(10.5F)}
-            StyleField(txtName) : Me.Controls.Add(txtName) : y += 42
+            txtName = New TextBox With {.Location = New Point(24, y), .Width = 392, .BorderStyle = BorderStyle.FixedSingle, .Font = Theme.AppFont(10.5F), .MaxLength = 100}
+            StyleField(txtName) : Me.Controls.Add(txtName) : y += 52
 
             AddLabel("CATEGORY", 24, y) : y += 21
-            cmbCategory = New ComboBox With {.Location = New Point(24, y), .Width = 392, .Font = Theme.AppFont(10.5F), .FlatStyle = FlatStyle.Flat, .DropDownStyle = ComboBoxStyle.DropDown}
-            cmbCategory.Items.AddRange(New Object() {"Blank Shirt", "Blank Bag", "Ink", "Transfer Paper", "Mug Blank", "Other"})
-            StyleField(cmbCategory) : Me.Controls.Add(cmbCategory) : y += 42
+            cmbCategory = New ComboBox With {.Location = New Point(24, y), .Width = 392, .Font = Theme.AppFont(10.5F), .FlatStyle = FlatStyle.Flat, .DropDownStyle = ComboBoxStyle.DropDown, .MaxLength = 50}
+            ' Categories already in use come first, so new items reuse the same spelling.
+            Dim cats = _categories.Concat({"Blank Shirt", "Blank Bag", "Ink", "Transfer Paper", "Mug Blank", "Other"}).
+                                   Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(Function(c) c).ToArray()
+            cmbCategory.Items.AddRange(cats)
+            StyleField(cmbCategory) : Me.Controls.Add(cmbCategory) : y += 52
 
             AddLabel("UNIT", 24, y) : y += 21
-            cmbUnit = New ComboBox With {.Location = New Point(24, y), .Width = 186, .Font = Theme.AppFont(10.5F), .FlatStyle = FlatStyle.Flat, .DropDownStyle = ComboBoxStyle.DropDown}
-            cmbUnit.Items.AddRange(New Object() {"pcs", "roll", "liter", "ml", "box", "set"})
-            StyleField(cmbUnit) : Me.Controls.Add(cmbUnit) : y += 42
+            cmbUnit = New ComboBox With {.Location = New Point(24, y), .Width = 186, .Font = Theme.AppFont(10.5F), .FlatStyle = FlatStyle.Flat, .DropDownStyle = ComboBoxStyle.DropDown, .MaxLength = 20}
+            cmbUnit.Items.AddRange(New Object() {"pcs", "roll", "liter", "ml", "box", "set", "pack", "ream"})
+            StyleField(cmbUnit) : Me.Controls.Add(cmbUnit) : y += 52
 
-            AddLabel("REORDER THRESHOLD", 24, y)
+            AddLabel("REORDER LEVEL", 24, y)
             AddLabel("UNIT COST (" & UiHelpers.Peso & ")", 230, y) : y += 21
             numReorder = New NumericUpDown With {.Location = New Point(24, y), .Width = 186, .Minimum = 0, .Maximum = 1000000, .Font = Theme.AppFont(10.5F), .BorderStyle = BorderStyle.FixedSingle}
             numCost = New NumericUpDown With {.Location = New Point(230, y), .Width = 186, .Minimum = 0, .Maximum = 1000000, .DecimalPlaces = 2, .Increment = 0.25D, .Font = Theme.AppFont(10.5F), .BorderStyle = BorderStyle.FixedSingle}
             StyleField(numReorder) : StyleField(numCost)
             Me.Controls.Add(numReorder) : Me.Controls.Add(numCost)
+            Me.Controls.Add(New Label With {.Text = "0 = no low-stock alerts for this item", .AutoSize = True, .ForeColor = Theme.TextMuted,
+                                            .Font = Theme.AppFont(8.5F), .Location = New Point(24, numReorder.Bottom + 4)})
 
             ' ---------- Footer ----------
             Dim footer As New Panel With {.Dock = DockStyle.Bottom, .Height = 64, .BackColor = Theme.CardBg}
@@ -430,8 +519,16 @@ Namespace Forms
         End Sub
 
         Private Sub OnSave(sender As Object, e As EventArgs)
-            If txtName.Text.Trim() = "" Then
-                AppModal.Warn(Me, "Item name is required.", "Validation")
+            validator.ClearAll()
+            Dim name = txtName.Text.Trim()
+            If name = "" Then
+                validator.SetError(txtName, "Item name is required.")
+            ElseIf _others.Any(Function(i) String.Equals(i.Name.Trim(), name, StringComparison.OrdinalIgnoreCase)) Then
+                validator.SetError(txtName, "An item with this name already exists.")
+            End If
+            If cmbUnit.Text.Trim() = "" Then validator.SetError(cmbUnit, "Enter a unit, e.g. pcs.")
+            If validator.HasErrors Then
+                validator.FocusFirst()
                 Return
             End If
             Result = New Item With {
@@ -443,87 +540,6 @@ Namespace Forms
                 .UnitCost = numCost.Value}
             Me.DialogResult = DialogResult.OK
             Me.Close()
-        End Sub
-    End Class
-    ''' <summary>Reusable themed Yes/No dialog. Blue for normal, red for destructive.</summary>
-    Public Class ConfirmDialog
-        Inherits Form
-
-        Private _drag As Boolean
-        Private _dragStartScreen As Point
-        Private _formStart As Point
-
-        Public Sub New(heading As String, message As String, confirmText As String, danger As Boolean)
-            Me.StartPosition = FormStartPosition.CenterParent
-            Me.FormBorderStyle = FormBorderStyle.None
-            Me.ClientSize = New Size(400, 200)
-            Me.BackColor = Theme.CardBg
-            Me.Font = Theme.AppFont(10.0F)
-            SetStyle(ControlStyles.AllPaintingInWmPaint Or ControlStyles.OptimizedDoubleBuffer, True)
-
-            Dim accent = If(danger, Theme.DangerRed, Theme.Accent)
-
-            Me.Controls.Add(New Panel With {.Dock = DockStyle.Top, .Height = 6, .BackColor = accent})
-
-            Dim icon As New Panel With {.Size = New Size(46, 46), .Location = New Point(28, 36), .BackColor = Theme.CardBg}
-            AddHandler icon.Paint, Sub(s, e)
-                                       e.Graphics.SmoothingMode = SmoothingMode.AntiAlias
-                                       Using b As New SolidBrush(Color.FromArgb(28, accent))
-                                           e.Graphics.FillEllipse(b, 0, 0, 45, 45)
-                                       End Using
-                                       Using f = Theme.AppFont(22.0F, FontStyle.Bold)
-                                           TextRenderer.DrawText(e.Graphics, If(danger, "!", "?"), f,
-                                               New Rectangle(0, 0, 46, 46), accent,
-                                               TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter)
-                                       End Using
-                                   End Sub
-            Me.Controls.Add(icon)
-
-            Me.Controls.Add(New Label With {.Text = heading, .Font = Theme.AppFont(13.0F, FontStyle.Bold),
-                                            .ForeColor = Theme.TextDark, .AutoSize = True, .Location = New Point(90, 34)})
-            Me.Controls.Add(New Label With {.Text = message, .Font = Theme.AppFont(9.5F),
-                                            .ForeColor = Theme.TextMuted, .Location = New Point(90, 62), .Size = New Size(282, 62)})
-
-            Dim btnConfirm As New Button With {.Text = confirmText, .Size = New Size(112, 38), .Location = New Point(170, 144),
-                                               .FlatStyle = FlatStyle.Flat, .BackColor = accent, .ForeColor = Color.White,
-                                               .Font = Theme.AppFont(10.0F, FontStyle.Bold), .Cursor = Cursors.Hand, .DialogResult = DialogResult.Yes}
-            btnConfirm.FlatAppearance.BorderSize = 0
-            Dim btnCancel As New Button With {.Text = "Cancel", .Size = New Size(90, 38), .Location = New Point(288, 144), .DialogResult = DialogResult.No}
-            UiHelpers.StyleSecondaryButton(btnCancel)
-            Me.Controls.Add(btnConfirm)
-            Me.Controls.Add(btnCancel)
-            Me.AcceptButton = btnConfirm
-            Me.CancelButton = btnCancel
-
-            AddHandler Me.MouseDown, AddressOf DragDown
-            AddHandler Me.MouseMove, AddressOf DragMove
-            AddHandler Me.MouseUp, Sub(s, e) _drag = False
-        End Sub
-
-        Private Sub DragDown(s As Object, e As MouseEventArgs)
-            If e.Button = MouseButtons.Left Then
-                _drag = True : _dragStartScreen = Cursor.Position : _formStart = Me.Location
-            End If
-        End Sub
-        Private Sub DragMove(s As Object, e As MouseEventArgs)
-            If _drag Then Me.Location = New Point(_formStart.X + (Cursor.Position.X - _dragStartScreen.X),
-                                                  _formStart.Y + (Cursor.Position.Y - _dragStartScreen.Y))
-        End Sub
-
-        Protected Overrides Sub OnLoad(e As EventArgs)
-            MyBase.OnLoad(e)
-            Using path = Theme.RoundedRect(New Rectangle(0, 0, Width, Height), 14)
-                Me.Region = New Region(path)
-            End Using
-        End Sub
-        Protected Overrides Sub OnPaint(e As PaintEventArgs)
-            MyBase.OnPaint(e)
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias
-            Using p As New Pen(Theme.BorderColor)
-                Using path = Theme.RoundedRect(New Rectangle(0, 0, Width - 1, Height - 1), 14)
-                    e.Graphics.DrawPath(p, path)
-                End Using
-            End Using
         End Sub
     End Class
 End Namespace

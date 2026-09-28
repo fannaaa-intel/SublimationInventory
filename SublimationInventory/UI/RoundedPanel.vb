@@ -67,6 +67,8 @@ Namespace UI
                     End Using
                 End If
             End Using
+            ' Raise Paint so handlers (e.g. validation borders) can draw on top of the card face.
+            MyBase.OnPaint(e)
         End Sub
     End Class
 End Namespace

@@ -50,6 +50,61 @@ Namespace UI
             Return Peso & value.ToString("N2")
         End Function
 
+        ''' <summary>
+        ''' Cell format for money columns. Store the Decimal itself in the cell and let the
+        ''' grid format it - a pre-formatted string sorts as text ("₱9" after "₱10").
+        ''' </summary>
+        Public ReadOnly MoneyFormat As String = Peso & "#,##0.00"
+
+        ''' <summary>
+        ''' Draws the named column as rounded status badges. Each cell's Tag holds a Pill
+        ''' (colours + rank); the cell Value stays plain text so it sorts, exports and
+        ''' prints normally. Sorting that column orders by rank (severity), not alphabet.
+        ''' </summary>
+        Public Sub UsePillColumn(grid As DataGridView, columnName As String)
+            Dim col = grid.Columns(columnName)
+            AddHandler grid.CellPainting,
+                Sub(sender, e)
+                    If e.RowIndex < 0 OrElse e.ColumnIndex <> col.Index Then Return
+                    Dim cell = grid.Rows(e.RowIndex).Cells(e.ColumnIndex)
+                    Dim pill = TryCast(cell.Tag, Pill)
+                    If pill Is Nothing Then Return
+                    e.PaintBackground(e.CellBounds, (e.State And DataGridViewElementStates.Selected) <> 0)
+                    Dim text = Convert.ToString(e.FormattedValue)
+                    Using f = Theme.AppFont(9.25F, FontStyle.Bold)
+                        Dim sz = TextRenderer.MeasureText(text, f)
+                        Dim w = Math.Min(e.CellBounds.Width - 12, sz.Width + 20)
+                        Dim h = 26
+                        Dim x = If(col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter,
+                                   e.CellBounds.X + (e.CellBounds.Width - w) \ 2, e.CellBounds.X + 10)
+                        Dim r = New Rectangle(x, e.CellBounds.Y + (e.CellBounds.Height - h) \ 2, w, h)
+                        e.Graphics.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias
+                        Using b As New SolidBrush(pill.Back)
+                            Using path = Theme.RoundedRect(r, h \ 2)
+                                e.Graphics.FillPath(b, path)
+                            End Using
+                        End Using
+                        TextRenderer.DrawText(e.Graphics, text, f, r, pill.Fore,
+                                              TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or
+                                              TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix)
+                    End Using
+                    e.Handled = True
+                End Sub
+            AddHandler grid.SortCompare,
+                Sub(sender, e)
+                    If e.Column.Index <> col.Index Then Return
+                    Dim a = TryCast(grid.Rows(e.RowIndex1).Cells(col.Index).Tag, Pill)
+                    Dim b = TryCast(grid.Rows(e.RowIndex2).Cells(col.Index).Tag, Pill)
+                    e.SortResult = If(a Is Nothing, -1, a.Rank).CompareTo(If(b Is Nothing, -1, b.Rank))
+                    e.Handled = True
+                End Sub
+        End Sub
+
+        ''' <summary>Adds a row and tags one cell with a pill in one call.</summary>
+        Public Sub SetPill(row As DataGridViewRow, columnName As String, pill As Pill)
+            row.Cells(columnName).Tag = pill
+        End Sub
+
         Public Sub StyleGrid(grid As DataGridView)
             grid.BorderStyle = BorderStyle.FixedSingle
             grid.BackgroundColor = Theme.CardBg
@@ -61,6 +116,8 @@ Namespace UI
             grid.ColumnHeadersDefaultCellStyle.Font = Theme.AppFont(11.0F, FontStyle.Bold)
             grid.ColumnHeadersDefaultCellStyle.Padding = New Padding(12, 0, 8, 0)
             grid.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft
+            ' One-line headers: a header wrapped over two lines is harder to scan than a slightly wider column.
+            grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False
             grid.ColumnHeadersHeight = 48
             grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing
             grid.RowHeadersVisible = False
@@ -175,6 +232,7 @@ Namespace UI
                 Return
             End If
             _emptyHooked.Add(grid)
+            AddHandler grid.Disposed, Sub() _emptyHooked.Remove(grid)
             AddHandler grid.Paint, Sub(sender, e)
                                        Dim gv = DirectCast(sender, DataGridView)
                                        If gv.Rows.Count > 0 Then Return
@@ -220,7 +278,8 @@ Namespace UI
                     If row.IsNewRow Then Continue For
                     Dim vals As New List(Of String)()
                     For Each col As DataGridViewColumn In grid.Columns
-                        If col.Visible Then vals.Add(CsvField(Convert.ToString(row.Cells(col.Index).Value)))
+                        ' FormattedValue, not Value: money/date cells hold raw numbers and dates.
+                        If col.Visible Then vals.Add(CsvField(Convert.ToString(row.Cells(col.Index).FormattedValue)))
                     Next
                     sb.AppendLine(String.Join(",", vals))
                 Next
