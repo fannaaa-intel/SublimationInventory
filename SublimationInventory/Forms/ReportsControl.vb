@@ -117,7 +117,8 @@ Namespace Forms
 
         ' ---------------- Low stock ----------------
         Private Sub BuildLowTab(page As Panel)
-            Dim bar As New Panel With {.Dock = DockStyle.Top, .Height = 44, .BackColor = Theme.CardBg}
+            ' 6px top + 38px buttons + 12px gap above the table.
+            Dim bar As New Panel With {.Dock = DockStyle.Top, .Height = 56, .BackColor = Theme.CardBg}
             Dim right = RightBar()
             Dim btnPrint As New Button With {.Text = "Print Report", .Size = New Size(126, 34), .Margin = New Padding(0, 0, 10, 0)}
             UiHelpers.StyleAccentButton(btnPrint)
@@ -130,7 +131,7 @@ Namespace Forms
             right.Controls.Add(btn)
             bar.Controls.Add(right)
             bar.Controls.Add(New Label With {.Text = "Items at or below their reorder threshold. Click a column header to sort.",
-                                             .ForeColor = Theme.TextMuted, .AutoSize = True, .Location = New Point(2, 12), .BackColor = Color.Transparent})
+                                             .ForeColor = Theme.TextMuted, .AutoSize = True, .Location = New Point(2, 16), .BackColor = Color.Transparent})
 
             gridLow = NewGrid()
             gridLow.Columns.Add("Name", "Item Name")
@@ -319,7 +320,8 @@ Namespace Forms
 
         ' ---------------- Stock value ----------------
         Private Sub BuildValueTab(page As Panel)
-            Dim bar As New Panel With {.Dock = DockStyle.Top, .Height = 44, .BackColor = Theme.CardBg}
+            ' 6px top + 38px buttons + 12px gap above the table.
+            Dim bar As New Panel With {.Dock = DockStyle.Top, .Height = 56, .BackColor = Theme.CardBg}
             Dim right = RightBar()
             Dim btnPrintVal As New Button With {.Text = "Print Report", .Size = New Size(126, 34), .Margin = New Padding(0, 0, 10, 0)}
             UiHelpers.StyleAccentButton(btnPrintVal)
@@ -332,7 +334,7 @@ Namespace Forms
             right.Controls.Add(btn)
             bar.Controls.Add(right)
             bar.Controls.Add(New Label With {.Text = "On-hand quantity × unit cost per item.",
-                                             .ForeColor = Theme.TextMuted, .AutoSize = True, .Location = New Point(2, 12), .BackColor = Color.Transparent})
+                                             .ForeColor = Theme.TextMuted, .AutoSize = True, .Location = New Point(2, 16), .BackColor = Color.Transparent})
 
             ' footer pill with the grand total
             Dim footer As New Panel With {.Dock = DockStyle.Bottom, .Height = 54, .BackColor = Theme.CardBg, .Padding = New Padding(0, 8, 0, 0)}
