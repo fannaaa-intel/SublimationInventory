@@ -27,28 +27,16 @@ cd SublimationInventory
 ## 3. Restore the database  ← the step people forget
 
 1. Open the **XAMPP Control Panel** and press **Start** next to *MySQL*.
-2. Go to <http://localhost/phpmyadmin>.
-3. Left panel → **New**. Database name, spelled exactly:
+2. Double-click **`database\restore_latest_backup.bat`** and type `YES`.
 
-   ```
-   sublimationinventory
-   ```
+That creates the `sublimationinventory` database and loads the newest
+file in `database\backups\`. You should get 4 tables and 21 rows in
+`items`.
 
-   Collation `utf8mb4_general_ci`. Click **Create**.
-4. Select that database → **Import** tab → **Choose File** →
-   `database\backup_2026-09-04.sql` → **Go**.
+phpMyAdmin alternative: **Import** → choose the newest
+`database\backups\backup_*.sql` → **Go**.
 
-You should see 3 tables and 21 rows in `items`.
-
-Command-line alternative:
-
-```
-C:\xampp\mysql\bin\mysql.exe -u root -e "CREATE DATABASE sublimationinventory CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
-C:\xampp\mysql\bin\mysql.exe -u root sublimationinventory < database\backup_2026-09-04.sql
-```
-
-> Import the newest `backup_*.sql` in `database\` — if you exported a
-> fresher one from the old laptop, use that instead.
+See `database\README.md` for what every file in that folder is for.
 
 ## 4. Restore the NuGet packages  ← the other one
 
@@ -118,26 +106,20 @@ MySQL 8 installed.)*
 The database does **not** travel through git by itself. To move data
 across, export it and commit the file:
 
-1. phpMyAdmin → select `sublimationinventory` → **Export**
-2. Method: **Custom** → Format-specific options: **Structure and data**
-   *(the default "Quick" export is fine too — just never "Structure only",
-   which produces a file with no `INSERT` lines and restores an empty
-   system)*
-3. Save as `database\backup_YYYY-MM-DD.sql`, then:
+1. Double-click **`database\backup_now.bat`** (MySQL must be running).
+   It writes `database\backups\backup_YYYY-MM-DD.sql`.
+2. Commit it:
 
 ```
-git add database\backup_YYYY-MM-DD.sql
+git add database\backups
 git commit -m "Database backup YYYY-MM-DD"
 git push
 ```
 
 On the other laptop: `git pull`, then re-import (step 3).
 
-Back up regularly — the original database was lost with no copy:
-
-```
-C:\xampp\mysql\bin\mysqldump.exe -u root sublimationinventory > backup_YYYY-MM-DD.sql
-```
+Back up regularly with `backup_now.bat` — XAMPP's MySQL has corrupted
+more than once on this machine.
 
 And always stop MySQL from the XAMPP Control Panel before shutting
 Windows down.

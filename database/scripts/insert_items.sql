@@ -11,7 +11,7 @@
 -- it never drops or empties anything. Running it twice will create
 -- duplicate rows, so run it once.
 --
--- NOTE: the phpMyAdmin file `items.sql` contains NO item data - it is a
+-- NOTE: the phpMyAdmin file `archive\items_table_only.sql` contains NO item data - it is a
 -- "Structure only" export (a CREATE TABLE, no INSERTs), so importing it
 -- adds no products. This file supplies the rows instead.
 --

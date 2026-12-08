@@ -7,7 +7,7 @@
 --   * no `stocktransactions` table -> every screen errors on load
 --   * no foreign key from stock movements back to items
 --
--- To create the database, import sublimationinventory.sql instead (or just
+-- To create the database, import scripts\create_schema.sql instead (or just
 -- run the app once - it builds the schema itself on first start).
 -- =====================================================================
 

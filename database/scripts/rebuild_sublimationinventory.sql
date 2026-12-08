@@ -7,7 +7,7 @@
 --
 -- HOW TO RUN
 --   phpMyAdmin  : SQL tab -> paste this whole file -> Go
---   Command line: mysql -u root -p < rebuild_sublimationinventory.sql
+--   Command line: mysql -u root < database\scripts\rebuild_sublimationinventory.sql
 --
 -- You do NOT need to create or select the database first - this script
 -- does that itself.
@@ -227,13 +227,13 @@ INSERT INTO `users` (`Username`, `PasswordHash`, `FullName`) VALUES
 --
 -- One command, and it is the thing that was missing this time:
 --
---   mysqldump -u root sublimationinventory > backup_2026-09-04.sql
+--   double-click database\backup_now.bat
 --
 -- In XAMPP, mysqldump lives in C:\xampp\mysql\bin. Run it weekly and
 -- keep the copies somewhere other than the machine running MySQL.
 -- Restore with:
 --
---   mysql -u root sublimationinventory < backup_2026-09-04.sql
+--   double-click database\restore_latest_backup.bat
 --
 -- A common cause of this kind of corruption is Windows shutting down or
 -- losing power while MySQL is running. Always stop MySQL from the XAMPP

@@ -159,6 +159,16 @@ ALTER TABLE `stocktransactions`
   ADD CONSTRAINT `FK_Tx_Item` FOREIGN KEY (`ItemId`) REFERENCES `items` (`ItemId`);
 COMMIT;
 
+--
+-- Table structure for table `settings` (added in the Settings revision,
+-- see migrations\001_add_settings_table.sql)
+--
+CREATE TABLE IF NOT EXISTS `settings` (
+  `SettingKey`   VARCHAR(64)  NOT NULL,
+  `SettingValue` VARCHAR(500) DEFAULT NULL,
+  PRIMARY KEY (`SettingKey`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
 /*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
 /*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;

@@ -2,83 +2,62 @@
 
 MySQL / MariaDB (XAMPP). Database name: `sublimationinventory`.
 
-## Which file do I use?
-
-| File | Use it? | What it contains |
-|---|---|---|
-| `backup_2026-09-04.sql` | **Yes — moving machines or restoring** | Full dump **with data**: 21 items + the `Inventory` login. The only file here that carries actual rows. Import into an empty `sublimationinventory` database. |
-| `insert_items.sql` | Only to add the 21 starter supplies | `INSERT`s for the item list, nothing else. Running it twice duplicates rows. |
-| `rebuild_sublimationinventory.sql` | **After a crash / corruption** | Same schema, but **drops** the three tables first and seeds a working `Inventory` / `1234` login, so the app is usable straight from SQL with no first run needed. Destroys existing rows — read the warning at the top. |
-| `sublimationinventory.sql` | **Yes, for a normal setup** | Full schema: `users`, `items`, `stocktransactions`, `settings`, keys and the foreign key. Creates nothing if the tables already exist, and seeds no user. |
-| `items.sql` | No | The original phpMyAdmin export. **Only** the `items` table. Kept for reference. |
-
-Importing `items.sql` on its own leaves you unable to sign in (no `users`
-table) and every screen erroring (no `stocktransactions` table).
-
-## Setting up
-
-Easiest: **just run the application.** On first start it creates the
-database, the tables and the default account by itself — see
-`Data/Database.vb` → `Initialize()`. Nothing needs importing.
-
-To create it by hand instead, start MySQL in the XAMPP Control Panel and
-import `sublimationinventory.sql` in phpMyAdmin.
-
-## Moving the system to another computer
-
-`git clone` copies the **code and these .sql files** — it does not copy
-the database itself. MySQL keeps its data in `C:\xampp\mysql\data`,
-which is outside the repo. So on the new machine you must import the
-data once:
-
-1. Install XAMPP, start **MySQL** in the Control Panel.
-2. phpMyAdmin → **New** → create a database named exactly
-   `sublimationinventory` (collation `utf8mb4_general_ci`).
-3. Select it → **Import** → choose `backup_2026-09-04.sql` → **Go**.
-4. Open the solution in Visual Studio and run it.
-5. Sign in: `Inventory` / `1234`.
-
-Command line instead of steps 2–3:
+## Where everything is
 
 ```
-C:\xampp\mysql\bin\mysql.exe -u root -e "CREATE DATABASE sublimationinventory"
-C:\xampp\mysql\bin\mysql.exe -u root sublimationinventory < database\backup_2026-09-04.sql
+database\
+  backup_now.bat              <- double-click: save a backup now
+  restore_latest_backup.bat   <- double-click: restore the newest backup
+  backups\                    <- full copies WITH data (newest = highest date)
+    backup_2026-12-08.sql       recovered after the Dec 8 XAMPP corruption
+    backup_2026-09-04.sql       older copy
+  scripts\                    <- hand-run SQL, no data
+    rebuild_sublimationinventory.sql   empty database + Inventory/1234 login
+    create_schema.sql                  tables only, no rows
+    insert_items.sql                   the 21 starter supplies
+  migrations\                 <- schema changes, in order (safe to re-run)
+    001_add_settings_table.sql
+  archive\
+    items_table_only.sql        original phpMyAdmin export, reference only
 ```
 
-**Before you clone, export a fresh backup** from the old machine
-(phpMyAdmin → Export → **Custom** → *Structure and data*) and commit it,
-or the new laptop gets whatever was in the last committed dump. The
-export must include data — a "Structure only" export has no `INSERT`
-lines and restores an empty system.
+The live database itself is **not** in this folder. MySQL keeps it in
+`C:\xampp\mysql\data\sublimationinventory\`, outside the repo. The files
+here are copies you can restore from.
 
-Also note `bin/`, `obj/` and `packages/` are gitignored, so let Visual
-Studio restore the NuGet packages and rebuild on the new machine.
+## XAMPP corrupted / database missing - what to do
 
-## Recovering from a corrupted or missing database
+1. Start **MySQL** in the XAMPP Control Panel.
+2. Double-click **`restore_latest_backup.bat`**, type `YES`.
+3. Run the app, sign in `Inventory` / `1234`.
 
-Run `rebuild_sublimationinventory.sql` in phpMyAdmin (SQL tab → paste → Go)
-or:
+Only if every backup is unusable: run
+`scripts\rebuild_sublimationinventory.sql` (phpMyAdmin SQL tab, or
+`C:\xampp\mysql\bin\mysql.exe -u root < scripts\rebuild_sublimationinventory.sql`).
+It gives an **empty** database with a working login. It drops the tables
+first, so export anything still readable before running it.
 
-```
-C:\xampp\mysql\bin\mysql.exe -u root < rebuild_sublimationinventory.sql
-```
+If MySQL will not start at all: in XAMPP, rename `C:\xampp\mysql\data` to
+`data_corrupt`, copy `C:\xampp\mysql\backup` to `C:\xampp\mysql\data`,
+start MySQL, then restore as above. Keep the corrupted folder - data can
+often still be pulled out of it.
 
-It drops and recreates the tables, so **export anything still readable
-first**. It also inserts the default account directly, so you can sign in
-without running the app first.
+## Making backups
 
-## Backups
+Double-click **`backup_now.bat`**. It writes
+`backups\backup_YYYY-MM-DD.sql`. Commit that file (or copy it off this PC)
+so it survives a crash. The app's **Settings > Database Backup > Back Up
+Now** does the same and lets you choose where to save.
 
-There was no backup when the database was lost. One command prevents a
-repeat:
+Always stop MySQL from the XAMPP Control Panel before shutting Windows
+down - killing the server mid-write is the usual cause of corruption.
 
-```
-C:\xampp\mysql\bin\mysqldump.exe -u root sublimationinventory > backup_YYYY-MM-DD.sql
-```
+## Moving to another computer
 
-Keep copies off this machine, and always stop MySQL from the XAMPP Control
-Panel before shutting Windows down — killing the server mid-write is the
-usual cause of InnoDB corruption.
+`git clone` brings this folder, not the live database. On the new machine
+install XAMPP, start MySQL, double-click `restore_latest_backup.bat`. Run
+`backup_now.bat` and commit on the old machine first so the newest data
+travels with the repo. Full steps: `..\SETUP.md`.
 
 ## Settings table
 
