@@ -19,22 +19,11 @@ Namespace Forms
         Private chartPanel As Panel
         Private movement As List(Of MovementDay)
         Private stock As List(Of ItemStock)
-        Private statusCounts As List(Of KeyValuePair(Of StockStatus, Integer))
-        Private categories As List(Of KeyValuePair(Of String, Integer))
-        Private topValue As List(Of ItemStock)
-        Private lblFig3Title, lblFig3Sub As Label
-        Private fig3Body As Panel
-        Private fig3ByValue As Boolean
-        Private lnkByCategory, lnkByValue As LinkLabel
         Private ReadOnly chartTip As New ToolTip() With {.InitialDelay = 150, .ReshowDelay = 50}
         Private hoverIndex As Integer = -1
 
         ''' <summary>How many days Figure 1 covers - widened automatically when recent days are empty.</summary>
         Private chartDays As Integer = 7
-
-        Private Shared ReadOnly StatusOrder As StockStatus() = {
-            StockStatus.OutOfStock, StockStatus.Critical, StockStatus.Low,
-            StockStatus.Normal, StockStatus.High, StockStatus.NoLevel}
 
         Public Sub New()
             Me.BackColor = Theme.ContentBg
@@ -87,23 +76,16 @@ Namespace Forms
             kpis.Controls.Add(KpiCard("TRANSACTIONS", TransactionRepository.CountThisMonth().ToString(),
                                       String.Format("this month  ({0} today)", TransactionRepository.CountToday()), False), 4, 0)
 
-            ' --- Middle band: Figure 1 (left) + Figure 2 (right) ---
-            Dim mid As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 2, .RowCount = 1, .BackColor = Theme.ContentBg}
-            mid.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 58.0F))
-            mid.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 42.0F))
-            mid.Padding = New Padding(0, 14, 0, 0)
+            ' --- Full-width bands: movement chart, then recent transactions ---
+            ' (The status donut and category/value panel were removed in the revision;
+            '  the KPI cards above already carry reorder and out-of-stock counts.)
+            Dim mid As New Panel With {.Dock = DockStyle.Fill, .BackColor = Theme.ContentBg, .Padding = New Padding(0, 14, 14, 0), .Margin = New Padding(0)}
+            mid.Controls.Add(BuildMovementFigure())
             root.Controls.Add(mid, 0, 2)
-            mid.Controls.Add(BuildMovementFigure(), 0, 0)
-            mid.Controls.Add(BuildStatusFigure(), 1, 0)
 
-            ' --- Bottom band: Table 1 (left) + Figure 3 (right) ---
-            Dim bottom As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 2, .RowCount = 1, .BackColor = Theme.ContentBg}
-            bottom.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 58.0F))
-            bottom.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 42.0F))
-            bottom.Padding = New Padding(0, 14, 0, 0)
+            Dim bottom As New Panel With {.Dock = DockStyle.Fill, .BackColor = Theme.ContentBg, .Padding = New Padding(0, 14, 14, 0), .Margin = New Padding(0)}
+            bottom.Controls.Add(BuildActivityTable())
             root.Controls.Add(bottom, 0, 3)
-            bottom.Controls.Add(BuildActivityTable(), 0, 0)
-            bottom.Controls.Add(BuildFigure3(), 1, 0)
         End Sub
 
         ''' <summary>Explains a zero differently from a real count - "0" alone reads as broken.</summary>
@@ -170,7 +152,7 @@ Namespace Forms
             If Not HasMovement() Then chartDays = 7 : movement = TransactionRepository.DailyMovementByType(7)
 
             Dim cap As Label = Nothing, desc As Label = Nothing
-            Dim card = FigureCard("Daily Stock Movement", MovementDescription(), 14, chartPanel, cap, desc)
+            Dim card = FigureCard("Daily Stock Movement", MovementDescription(), 0, chartPanel, cap, desc)
             AddHandler chartPanel.Paint, AddressOf PaintMovement
             AddHandler chartPanel.MouseMove, AddressOf MovementHover
             AddHandler chartPanel.MouseLeave, Sub()
@@ -360,86 +342,9 @@ Namespace Forms
             End Using
         End Sub
 
-        ' ================= Figure 2: stock status overview =================
-        Private Function BuildStatusFigure() As Control
-            statusCounts = StatusOrder.Select(Function(st) New KeyValuePair(Of StockStatus, Integer)(st, stock.Where(Function(s) s.Status = st).Count())).ToList()
-            Dim body As Panel = Nothing, cap As Label = Nothing, desc As Label = Nothing
-            Dim card = FigureCard("Stock Status Overview",
-                                  String.Format("Number of items at each stock level ({0} items)", stock.Count), 0, body, cap, desc)
-            AddHandler body.Paint, AddressOf PaintStatus
-            Return card
-        End Function
-
-        Private Sub PaintStatus(sender As Object, e As PaintEventArgs)
-            Dim g = e.Graphics
-            g.SmoothingMode = SmoothingMode.AntiAlias
-            Dim p = DirectCast(sender, Panel)
-            Dim total = statusCounts.Sum(Function(kv) kv.Value)
-            If total = 0 Then
-                DrawEmptyState(g, p, "No supplies yet.", "Add items on the Supplies screen.")
-                Return
-            End If
-
-            ' Donut on the left
-            ' Capped at 190px: on a large screen an uncapped ring pushed the legend out of the card.
-            Dim d = Math.Max(40, Math.Min(Math.Min(p.Height - 8, CInt(p.Width * 0.42)), 190))
-            Dim ring = New Rectangle(4, (p.Height - d) \ 2, d, d)
-            Dim thick = Math.Max(14, Math.Min(30, d \ 5))
-            Dim r = Rectangle.Inflate(ring, -thick \ 2, -thick \ 2)
-            Dim start = -90.0F
-            For Each kv In statusCounts
-                If kv.Value = 0 Then Continue For
-                Dim sweep = 360.0F * kv.Value / total
-                Using pen As New Pen(Theme.StatusSwatch(kv.Key), thick)
-                    ' A single level fills the ring: draw a full circle, not a 359.9° arc with a gap.
-                    If sweep >= 359.99F Then g.DrawEllipse(pen, r) Else g.DrawArc(pen, r, start, sweep)
-                End Using
-                start += sweep
-            Next
-
-            ' Centre label: number over "items", sized to the hole and stacked by measured height.
-            Dim hole = d - thick * 2
-            Using fNum = Theme.AppFont(Math.Max(11.0F, Math.Min(22.0F, hole / 4.5F)), FontStyle.Bold), fSub = Theme.AppFont(9.0F)
-                Dim hNum = TextRenderer.MeasureText(total.ToString("N0"), fNum).Height
-                Dim hSub = TextRenderer.MeasureText("items", fSub).Height
-                Dim top = ring.Y + (d - hNum - hSub + 4) \ 2
-                TextRenderer.DrawText(g, total.ToString("N0"), fNum, New Rectangle(ring.X, top, d, hNum), Theme.TextDark,
-                                      TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter)
-                TextRenderer.DrawText(g, "items", fSub, New Rectangle(ring.X, top + hNum - 4, d, hSub), Theme.TextMuted,
-                                      TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter)
-            End Using
-
-            ' Legend on the right: swatch, label, count, share
-            Dim lx = ring.Right + 22
-            Dim lw = Math.Min(p.Width - lx, 320)
-            If lw < 120 Then Return
-            Dim rowH = Math.Min(30, Math.Max(15, p.Height \ statusCounts.Count))
-            Dim y = Math.Max(0, (p.Height - rowH * statusCounts.Count) \ 2)
-            Dim fs = If(rowH < 20, 8.5F, 9.5F)
-            Using f = Theme.AppFont(fs), fb = Theme.AppFont(fs, FontStyle.Bold)
-                For Each kv In statusCounts
-                    Dim faded = kv.Value = 0
-                    Dim sw = Theme.StatusSwatch(kv.Key)
-                    Using b As New SolidBrush(If(faded, Color.FromArgb(90, sw), sw))
-                        Using path = Theme.RoundedRect(New Rectangle(lx, y + (rowH - 12) \ 2, 12, 12), 3)
-                            g.FillPath(b, path)
-                        End Using
-                    End Using
-                    Dim fore = If(faded, Theme.TextMuted, Theme.TextDark)
-                    TextRenderer.DrawText(g, StockLevels.Label(kv.Key), f, New Rectangle(lx + 18, y, lw - 110, rowH), fore,
-                                          TextFormatFlags.VerticalCenter Or TextFormatFlags.EndEllipsis)
-                    TextRenderer.DrawText(g, kv.Value.ToString(), fb, New Rectangle(lx + lw - 92, y, 36, rowH), fore,
-                                          TextFormatFlags.Right Or TextFormatFlags.VerticalCenter)
-                    TextRenderer.DrawText(g, (kv.Value / CDbl(total)).ToString("P0"), f, New Rectangle(lx + lw - 52, y, 50, rowH),
-                                          Theme.TextMuted, TextFormatFlags.Right Or TextFormatFlags.VerticalCenter)
-                    y += rowH
-                Next
-            End Using
-        End Sub
-
         ' ================= Table 1: recent transactions =================
         Private Function BuildActivityTable() As Control
-            Dim card As New RoundedPanel With {.Dock = DockStyle.Fill, .Margin = New Padding(0, 0, 14, 0), .FillColor = Theme.CardBg,
+            Dim card As New RoundedPanel With {.Dock = DockStyle.Fill, .FillColor = Theme.CardBg,
                                                .BackColor = Theme.ContentBg, .Padding = New Padding(14, 64, 16, 16)}
             card.Controls.Add(New Label With {.Text = "Recent Transactions", .Font = Theme.AppFont(11.5F, FontStyle.Bold),
                                               .ForeColor = Theme.TextDark, .AutoSize = True, .Location = New Point(16, 12), .BackColor = Theme.CardBg})
@@ -455,122 +360,26 @@ Namespace Forms
             grid.Columns.Add("Item", "Item")
             grid.Columns.Add("Type", "Type")
             grid.Columns.Add("Qty", "Qty")
+            grid.Columns.Add("Detail", "Source / Reason")
             grid.Columns("Date").DefaultCellStyle.Format = "MMM d, h:mm tt"
             grid.Columns("Date").ToolTipText = "Full date and time on hover"
             grid.DefaultCellStyle.Font = Theme.AppFont(10.0F)
-            UiHelpers.SetMinColumnWidths(grid, 124, 110, 104, 48)
-            UiHelpers.SetFillWeights(grid, 24, 46, 19, 11)
+            UiHelpers.SetMinColumnWidths(grid, 124, 110, 104, 48, 120)
+            UiHelpers.SetFillWeights(grid, 18, 34, 14, 8, 26)
             UiHelpers.AlignRight(grid, "Qty")
             UiHelpers.UsePillColumn(grid, "Type")
             card.Controls.Add(grid)
 
             For Each t In TransactionRepository.Query(topN:=10)
-                Dim idx = grid.Rows.Add(t.TransactionDate, t.ItemName, If(t.Type = "Out", "Stock Out", "Stock In"), t.Quantity)
+                Dim detail = If(t.Type = "In", t.Source, t.Reason)
+                Dim idx = grid.Rows.Add(t.TransactionDate, t.ItemName, If(t.Type = "Out", "Stock Out", "Stock In"), t.Quantity, detail)
                 UiHelpers.SetPill(grid.Rows(idx), "Type", Theme.TypePill(t.Type))
                 grid.Rows(idx).Cells("Date").ToolTipText = t.TransactionDate.ToString("dddd, MMMM d, yyyy  h:mm tt")
-                Dim detail = If(t.Type = "In", t.Source, t.Reason)
                 grid.Rows(idx).Cells("Item").ToolTipText = t.ItemName & If(String.IsNullOrWhiteSpace(detail), "", " - " & detail)
             Next
             UiHelpers.ShowEmptyMessage(grid, "No transactions yet - record a stock in on the Stock In/Out screen.")
             Return card
         End Function
-
-        ' ================= Figure 3: category / value =================
-        Private Function BuildFigure3() As Control
-            categories = stock.
-                GroupBy(Function(s) If(String.IsNullOrWhiteSpace(s.Item.Category), "Uncategorised", s.Item.Category)).
-                Select(Function(gr) New KeyValuePair(Of String, Integer)(gr.Key, gr.Sum(Function(s) Math.Max(0, s.OnHand)))).
-                OrderByDescending(Function(kv) kv.Value).ThenBy(Function(kv) kv.Key).ToList()
-            topValue = stock.Where(Function(s) s.StockValue > 0).OrderByDescending(Function(s) s.StockValue).Take(6).ToList()
-
-            Dim card = FigureCard("", "", 0, fig3Body, lblFig3Title, lblFig3Sub)
-            AddHandler fig3Body.Paint, AddressOf PaintFigure3
-
-            ' Toggle between the two views without leaving the dashboard.
-            lnkByCategory = MakeToggle("By category")
-            lnkByValue = MakeToggle("By value")
-            AddHandler lnkByCategory.LinkClicked, Sub() SetFig3(False)
-            AddHandler lnkByValue.LinkClicked, Sub() SetFig3(True)
-            card.Controls.Add(lnkByCategory)
-            card.Controls.Add(lnkByValue)
-            ' Toggles sit on the description line so a narrow card never overlaps the caption.
-            lblFig3Sub.AutoSize = False
-            lblFig3Sub.AutoEllipsis = True
-            lblFig3Sub.Height = 20
-            AddHandler card.Resize, Sub()
-                                        lnkByValue.Location = New Point(card.Width - lnkByValue.Width - 20, 36)
-                                        lnkByCategory.Location = New Point(lnkByValue.Left - lnkByCategory.Width - 10, 36)
-                                        lblFig3Sub.Width = Math.Max(40, lnkByCategory.Left - lblFig3Sub.Left - 8)
-                                    End Sub
-            SetFig3(False)
-            Return card
-        End Function
-
-        Private Function MakeToggle(text As String) As LinkLabel
-            Return New LinkLabel With {.Text = text, .AutoSize = True, .Font = Theme.AppFont(9.25F), .BackColor = Theme.CardBg,
-                                       .LinkBehavior = LinkBehavior.HoverUnderline, .ActiveLinkColor = Theme.AccentDeep}
-        End Function
-
-        Private Sub SetFig3(byValue As Boolean)
-            fig3ByValue = byValue
-            lblFig3Title.Text = If(byValue, "Top Items by Value", "Stock by Category")
-            lblFig3Sub.Text = If(byValue, "On-hand quantity x unit cost, highest six items",
-                                          "Total units currently in stock per category")
-            For Each l In {Tuple.Create(lnkByCategory, Not byValue), Tuple.Create(lnkByValue, byValue)}
-                l.Item1.LinkColor = If(l.Item2, Theme.AccentDeep, Theme.TextMuted)
-                l.Item1.Font = Theme.AppFont(9.25F, If(l.Item2, FontStyle.Bold, FontStyle.Regular))
-            Next
-            fig3Body.Invalidate()
-        End Sub
-
-        Private Sub PaintFigure3(sender As Object, e As PaintEventArgs)
-            Dim g = e.Graphics
-            g.SmoothingMode = SmoothingMode.AntiAlias
-            Dim p = DirectCast(sender, Panel)
-
-            Dim rows As List(Of Tuple(Of String, Double, String))
-            If fig3ByValue Then
-                If topValue.Count = 0 Then DrawEmptyState(g, p, "No stock value yet.", "Record stock in to build up value.") : Return
-                rows = topValue.Select(Function(s) Tuple.Create(s.Item.Name, CDbl(s.StockValue), UiHelpers.Money(s.StockValue))).ToList()
-            Else
-                If categories.Count = 0 Then DrawEmptyState(g, p, "No supplies yet.", "Add items on the Supplies screen.") : Return
-                rows = categories.Select(Function(kv) Tuple.Create(kv.Key, CDbl(kv.Value), kv.Value.ToString("N0") & " units")).ToList()
-            End If
-
-            Dim maxV = Math.Max(1.0, rows.Max(Function(r) r.Item2))
-            Dim rowH = Math.Min(40, Math.Max(26, p.Height \ Math.Max(1, rows.Count)))
-            Dim labelW = Math.Min(170, CInt(p.Width * 0.4))
-            Dim valueW = If(fig3ByValue, 104, 86)
-            Dim y = 0
-            Using f = Theme.AppFont(9.5F), fb = Theme.AppFont(9.5F, FontStyle.Bold)
-                For Each r In rows
-                    If y + rowH > p.Height + 2 Then Exit For
-                    TextRenderer.DrawText(g, r.Item1, f, New Rectangle(0, y, labelW - 8, rowH), Theme.TextDark,
-                                          TextFormatFlags.Left Or TextFormatFlags.VerticalCenter Or TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix)
-                    Dim trackW = p.Width - labelW - valueW - 6
-                    If trackW > 10 Then
-                        Dim barH = 14
-                        Dim barY = y + (rowH - barH) \ 2
-                        Using b As New SolidBrush(Theme.CardBgAlt)
-                            Using path = Theme.RoundedRect(New Rectangle(labelW, barY, trackW, barH), 7)
-                                g.FillPath(b, path)
-                            End Using
-                        End Using
-                        Dim w = CInt(trackW * (r.Item2 / maxV))
-                        If w > 0 Then
-                            Using b As New SolidBrush(If(fig3ByValue, Theme.ChartBar, Theme.Accent))
-                                Using path = Theme.RoundedRect(New Rectangle(labelW, barY, Math.Max(w, 8), barH), 7)
-                                    g.FillPath(b, path)
-                                End Using
-                            End Using
-                        End If
-                    End If
-                    TextRenderer.DrawText(g, r.Item3, fb, New Rectangle(p.Width - valueW, y, valueW, rowH), Theme.TextDark,
-                                          TextFormatFlags.Right Or TextFormatFlags.VerticalCenter)
-                    y += rowH
-                Next
-            End Using
-        End Sub
 
         ''' <summary>Shared "nothing to show" message so empty cards explain themselves.</summary>
         Private Sub DrawEmptyState(g As Graphics, p As Panel, heading As String, hint As String)

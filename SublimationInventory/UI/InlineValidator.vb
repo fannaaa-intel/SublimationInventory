@@ -34,17 +34,25 @@ Namespace UI
 
         Public Sub SetError(c As Control, message As String)
             ClearError(c)
-            Dim parent = c.Parent
+            ' A wrapped input reports on its FieldBox: the field turns red and the message sits under it.
+            Dim host = FieldBox.HostOf(c)
+            Dim target As Control = If(host, c)
+            Dim parent = target.Parent
             If parent Is Nothing Then Return
 
             Dim lbl As New Label With {.Text = message, .ForeColor = Theme.DangerRed, .Font = Theme.AppFont(8.75F, FontStyle.Bold),
                                        .AutoSize = True, .BackColor = Color.Transparent,
-                                       .Location = New Point(c.Left, c.Bottom + 3), .Anchor = AnchorStyles.Top Or AnchorStyles.Left}
+                                       .Location = New Point(target.Left + If(host IsNot Nothing, 4, 0), target.Bottom + If(host IsNot Nothing, 1, 3)),
+                                       .Anchor = AnchorStyles.Top Or AnchorStyles.Left}
             parent.Controls.Add(lbl)
             lbl.BringToFront()
             _errors(c) = lbl
             _order.Add(c)
-            HookParent(parent)
+            If host IsNot Nothing Then
+                host.HasError = True
+            Else
+                HookParent(parent)
+            End If
             HookClear(c)
             parent.Invalidate()
         End Sub
@@ -56,6 +64,8 @@ Namespace UI
             _order.Remove(c)
             l.Parent?.Controls.Remove(l)
             l.Dispose()
+            Dim host = FieldBox.HostOf(c)
+            If host IsNot Nothing Then host.HasError = False
             c.Parent?.Invalidate()
         End Sub
 
@@ -79,7 +89,7 @@ Namespace UI
             AddHandler parent.Paint, Sub(s, e)
                                          Using p As New Pen(Theme.DangerRed, 2.0F)
                                              For Each c In _errors.Keys
-                                                 If c.Parent Is parent AndAlso c.Visible Then
+                                                 If c.Parent Is parent AndAlso c.Visible AndAlso FieldBox.HostOf(c) Is Nothing Then
                                                      Dim r = Rectangle.Inflate(c.Bounds, 2, 2)
                                                      e.Graphics.DrawRectangle(p, r.X, r.Y, r.Width - 1, r.Height - 1)
                                                  End If

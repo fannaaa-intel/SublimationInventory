@@ -7,11 +7,12 @@ Imports SublimationInventory.UI
 
 Namespace Forms
     ''' <summary>
-    ''' Confirmation step for a stock out: lists every line with its on-hand, the
-    ''' quantity being taken and the resulting stock level, and warns about items that
-    ''' will need reordering - so the user checks the numbers before they are saved.
+    ''' Confirmation step for a stock in or stock out: lists every line with its
+    ''' on-hand, the quantity being added or taken and the resulting stock level, and
+    ''' (for stock out) warns about items that will need reordering - so the user
+    ''' checks the numbers before they are saved.
     ''' </summary>
-    Public Class StockOutReviewDialog
+    Public Class StockReviewDialog
         Inherits Form
 
         Public Class ReviewLine
@@ -26,8 +27,15 @@ Namespace Forms
         Private _drag As Boolean
         Private _dragStart, _formStart As Point
 
-        Public Sub New(lines As List(Of ReviewLine), picked As DateTime, reason As String, notes As String)
+        ''' <summary>True when this reviews a stock in (quantities are added).</summary>
+        Public ReadOnly Property IsStockIn As Boolean
+
+        ''' <param name="detail">Reason (stock out) or source / supplier (stock in, may be blank).</param>
+        Public Sub New(lines As List(Of ReviewLine), picked As DateTime, detail As String, notes As String, isStockIn As Boolean)
             Me.Lines = lines
+            Me.IsStockIn = isStockIn
+            Dim verb = If(isStockIn, "Stock In", "Stock Out")
+            Dim sign = If(isStockIn, 1, -1)
             Me.StartPosition = FormStartPosition.CenterParent
             Me.FormBorderStyle = FormBorderStyle.None
             Me.ShowInTaskbar = False
@@ -45,9 +53,10 @@ Namespace Forms
                                              e.Graphics.FillRectangle(b, 0, header.Height - 3, header.Width, 3)
                                          End Using
                                      End Sub
-            header.Controls.Add(New Label With {.Text = "Review Stock Out", .ForeColor = Color.White, .Font = Theme.AppFont(15.0F, FontStyle.Bold),
+            header.Controls.Add(New Label With {.Text = "Review " & verb, .ForeColor = Color.White, .Font = Theme.AppFont(15.0F, FontStyle.Bold),
                                                 .AutoSize = True, .BackColor = Color.Transparent, .Location = New Point(24, 12)})
-            header.Controls.Add(New Label With {.Text = "Check the quantities below. Nothing is deducted until you confirm.",
+            header.Controls.Add(New Label With {.Text = If(isStockIn, "Check the quantities below. Nothing is added until you confirm.",
+                                                            "Check the quantities below. Nothing is deducted until you confirm."),
                                                 .ForeColor = Theme.TextOnNavy, .Font = Theme.AppFont(9.25F),
                                                 .AutoSize = True, .BackColor = Color.Transparent, .Location = New Point(25, 41)})
             For Each c As Control In New Control() {header}.Concat(header.Controls.Cast(Of Control)())
@@ -58,7 +67,8 @@ Namespace Forms
 
             ' ---------- Details line ----------
             Dim y = 86
-            Dim details = String.Format("Date: {0:MMM d, yyyy}      Reason: {1}", picked, reason)
+            Dim details = String.Format("Date: {0:MMM d, yyyy}      {1}: {2}", picked, If(isStockIn, "Source / Supplier", "Reason"),
+                                        If(String.IsNullOrWhiteSpace(detail), "(not given)", detail))
             Me.Controls.Add(New Label With {.Text = details, .Font = Theme.AppFont(10.0F, FontStyle.Bold), .ForeColor = Theme.TextDark,
                                             .AutoSize = True, .Location = New Point(24, y)})
             y += 24
@@ -78,21 +88,21 @@ Namespace Forms
             grid.ColumnHeadersDefaultCellStyle.Font = Theme.AppFont(10.0F, FontStyle.Bold)
             grid.Columns.Add("Item", "Item")
             grid.Columns.Add("OnHand", "On Hand")
-            grid.Columns.Add("Qty", "Take Out")
-            grid.Columns.Add("Left", "Remaining")
+            grid.Columns.Add("Qty", If(isStockIn, "Add", "Take Out"))
+            grid.Columns.Add("Left", If(isStockIn, "New Balance", "Remaining"))
             grid.Columns.Add("Status", "Status After")
-            UiHelpers.SetFillWeights(grid, 34, 15, 15, 16, 20)
+            UiHelpers.SetFillWeights(grid, 30, 14, 14, 20, 22)
             UiHelpers.AlignRight(grid, "OnHand", "Qty", "Left")
             UiHelpers.UsePillColumn(grid, "Status")
             For Each c As DataGridViewColumn In grid.Columns
                 c.SortMode = DataGridViewColumnSortMode.NotSortable
             Next
             For Each l In lines
-                Dim idx = grid.Rows.Add(l.ItemName, FormatQty(l.OnHand, l.Unit), FormatQty(l.Quantity, l.Unit),
-                                        FormatQty(l.OnHand - l.Quantity, l.Unit), StockLevels.Label(l.After))
+                Dim idx = grid.Rows.Add(l.ItemName, FormatQty(l.OnHand, l.Unit), If(isStockIn, "+", "-") & FormatQty(l.Quantity, l.Unit),
+                                        FormatQty(l.OnHand + sign * l.Quantity, l.Unit), StockLevels.Label(l.After))
                 UiHelpers.SetPill(grid.Rows(idx), "Status", Theme.StatusPill(l.After))
                 grid.Rows(idx).Cells("Qty").Style.Font = Theme.AppFont(10.5F, FontStyle.Bold)
-                grid.Rows(idx).Cells("Qty").Style.ForeColor = Theme.DangerRed
+                grid.Rows(idx).Cells("Qty").Style.ForeColor = If(isStockIn, Theme.OkGreen, Theme.DangerRed)
             Next
             Dim visibleRows = Math.Min(lines.Count, 7)
             grid.Size = New Size(W - 48, grid.ColumnHeadersHeight + visibleRows * grid.RowTemplate.Height + 3)
@@ -104,7 +114,7 @@ Namespace Forms
 
             ' ---------- Warning ----------
             Dim warnCount = lines.Where(Function(l) StockLevels.NeedsReorder(l.After)).Count()
-            If warnCount > 0 Then
+            If warnCount > 0 AndAlso Not isStockIn Then
                 Dim box As New RoundedPanel With {.Location = New Point(24, y), .Size = New Size(W - 48, 44), .FillColor = Color.FromArgb(252, 240, 218),
                                                   .BackColor = Theme.CardBg, .BorderColor = Theme.WarnAmber, .DrawShadow = False, .CornerRadius = 8}
                 box.Controls.Add(New Label With {.Text = String.Format("! {0} item(s) will be at or below the reorder level after this stock out.", warnCount),
@@ -125,7 +135,7 @@ Namespace Forms
             footer.Controls.Add(New Label With {.Text = String.Format("{0} item(s), {1:N0} unit(s) in total", lines.Count, units),
                                                 .Font = Theme.AppFont(10.0F, FontStyle.Bold), .ForeColor = Theme.TextDark,
                                                 .AutoSize = True, .Location = New Point(24, 22)})
-            Dim btnOk As New Button With {.Text = "Confirm Stock Out", .Size = New Size(170, 38), .Location = New Point(W - 24 - 170, 13),
+            Dim btnOk As New Button With {.Text = "Confirm " & verb, .Size = New Size(170, 38), .Location = New Point(W - 24 - 170, 13),
                                           .DialogResult = DialogResult.OK}
             UiHelpers.StyleAccentButton(btnOk)
             Dim btnBack As New Button With {.Text = "Back", .Size = New Size(92, 38), .Location = New Point(btnOk.Left - 10 - 92, 13),

@@ -123,6 +123,10 @@
     <Compile Include="UI\Branding.vb" />
     <Compile Include="UI\PasswordToggle.vb" />
     <Compile Include="UI\InlineValidator.vb" />
+    <Compile Include="UI\ButtonSkin.vb" />
+    <Compile Include="UI\FieldBox.vb">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="UI\Toast.vb">
       <SubType>Form</SubType>
     </Compile>
@@ -147,7 +151,7 @@
     <Compile Include="Forms\SettingsControl.vb">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Include="Forms\StockOutReviewDialog.vb">
+    <Compile Include="Forms\StockReviewDialog.vb">
       <SubType>Form</SubType>
     </Compile>
   </ItemGroup>

@@ -138,6 +138,30 @@ Namespace Services
                 End Using
             End Using
         End Sub
+
+        ''' <summary>
+        ''' Records one or many stock-in lines as a single all-or-nothing operation
+        ''' (lines for the same item are merged), mirroring RecordStockOut.
+        ''' </summary>
+        Public Sub RecordStockIn(lines As IEnumerable(Of StockOutLine), occurredAt As DateTime, source As String, notes As String)
+            Dim merged = lines.Where(Function(l) l IsNot Nothing AndAlso l.Quantity > 0).
+                               GroupBy(Function(l) l.ItemId).
+                               Select(Function(g) New StockOutLine With {.ItemId = g.Key, .Quantity = g.Sum(Function(l) l.Quantity)}).
+                               ToList()
+            If merged.Count = 0 Then Throw New ArgumentException("There are no stock-in lines to record.")
+
+            Using conn = Database.GetConnection()
+                conn.Open()
+                Using dbTx = conn.BeginTransaction()
+                    For Each l In merged
+                        TransactionRepository.Insert(New StockTransaction With {
+                            .ItemId = l.ItemId, .Type = "In", .Quantity = l.Quantity, .TransactionDate = occurredAt,
+                            .Source = source, .Notes = notes}, conn, dbTx)
+                    Next
+                    dbTx.Commit()
+                End Using
+            End Using
+        End Sub
     End Module
 
     ''' <summary>Raised when a stock out asks for more than is on hand. Nothing was saved.</summary>

@@ -8,14 +8,17 @@ Imports SublimationInventory.UI
 
 Namespace Forms
     ''' <summary>
-    ''' System settings: business details printed on reports, the thresholds that
-    ''' grade stock levels, the logged-in account, and a one-click database backup.
+    ''' System settings. Admin: Profile (business details + own account), the
+    ''' thresholds that grade stock levels, and backup / restore. Cashier: own account only.
     ''' </summary>
     Public Class SettingsControl
         Inherits UserControl
 
         ''' <summary>Raised after the display name changes, so the sidebar can refresh.</summary>
         Public Event ProfileChanged(user As User)
+
+        ''' <summary>Raised after a restore replaced the database - the user must sign in again.</summary>
+        Public Event DatabaseRestored()
 
         Private _user As User
         Private ReadOnly validator As New InlineValidator()
@@ -41,36 +44,47 @@ Namespace Forms
         End Sub
 
         Private Sub Build()
-            page = New Panel With {.Dock = DockStyle.Fill, .AutoScroll = True, .BackColor = Theme.ContentBg}
+            ' Bottom margin so the last card never sits flush against the window edge when scrolled.
+            page = New Panel With {.Dock = DockStyle.Fill, .AutoScroll = True, .BackColor = Theme.ContentBg,
+                                   .AutoScrollMargin = New Size(0, 28)}
             Me.Controls.Add(page)
 
             ' Underline tabs - one section at a time instead of a wall of boxes.
-            Dim strip As New Panel With {.Dock = DockStyle.Top, .Height = 46, .BackColor = Theme.ContentBg}
+            strip = New Panel With {.Dock = DockStyle.Top, .Height = 46, .BackColor = Theme.ContentBg}
+            ' The underline spans the centred column only, matching the card below it.
             AddHandler strip.Paint, Sub(s, e)
                                         Using p As New Pen(Theme.BorderStrong)
-                                            e.Graphics.DrawLine(p, 0, strip.Height - 1, strip.Width, strip.Height - 1)
+                                            e.Graphics.DrawLine(p, columnX, strip.Height - 1, columnX + columnW, strip.Height - 1)
                                         End Using
                                     End Sub
             Me.Controls.Add(strip)
 
             Dim title As New Panel With {.Dock = DockStyle.Top, .Height = 64, .BackColor = Theme.ContentBg}
-            title.Controls.Add(New Label With {.Text = "Settings", .Font = Theme.AppFont(20.0F, FontStyle.Bold),
-                                               .ForeColor = Theme.TextDark, .AutoSize = True, .Location = New Point(0, 0)})
-            title.Controls.Add(New Label With {.Text = "Changes apply as soon as you save each section.",
-                                               .Font = Theme.AppFont(10.0F), .ForeColor = Theme.TextMuted, .AutoSize = True, .Location = New Point(2, 38)})
+            lblTitle = New Label With {.Text = "Settings", .Font = Theme.AppFont(20.0F, FontStyle.Bold),
+                                       .ForeColor = Theme.TextDark, .AutoSize = True, .Location = New Point(0, 0)}
+            lblSubtitle = New Label With {.Text = "Changes apply as soon as you save each section.",
+                                          .Font = Theme.AppFont(10.0F), .ForeColor = Theme.TextMuted, .AutoSize = True, .Location = New Point(2, 38)}
+            title.Controls.Add(lblTitle)
+            title.Controls.Add(lblSubtitle)
             Me.Controls.Add(title)
 
-            Dim sections = {Tuple.Create("Business Profile", BuildBusinessCard()),
-                            Tuple.Create("Stock Level Rules", BuildRulesCard()),
-                            Tuple.Create("My Account", BuildAccountCard()),
-                            Tuple.Create("Database Backup", BuildBackupCard())}
+            ' Business Profile and My Account share one "Profile" tab; a cashier only gets their account.
+            Dim sections As Tuple(Of String, Control)()
+            If _user.IsAdmin Then
+                sections = {Tuple.Create("Profile", Stack(BuildBusinessCard(), BuildAccountCard())),
+                            Tuple.Create("Stock Level Rules", CType(BuildRulesCard(), Control)),
+                            Tuple.Create("Backup & Restore", CType(BuildBackupCard(), Control))}
+            Else
+                sections = {Tuple.Create("My Account", CType(BuildAccountCard(), Control))}
+            End If
             Dim x = 0
             For i = 0 To sections.Length - 1
                 Dim idx = i
-                Dim w = TextRenderer.MeasureText(sections(i).Item1, Theme.AppFont(11.0F, FontStyle.Bold)).Width + 28
+                Dim w = TextRenderer.MeasureText(sections(i).Item1, Theme.AppFont(11.0F, FontStyle.Bold), Size.Empty, TextFormatFlags.NoPrefix).Width + 28
                 Dim b As New Button With {.Text = sections(i).Item1, .FlatStyle = FlatStyle.Flat, .Location = New Point(x, 6),
                                           .Size = New Size(w, 36), .Font = Theme.AppFont(11.0F), .BackColor = Theme.ContentBg,
                                           .ForeColor = Theme.TextMuted, .Cursor = Cursors.Hand, .TabStop = False}
+                b.UseMnemonic = False   ' show the "&" in "Backup & Restore"
                 b.FlatAppearance.BorderSize = 0
                 b.FlatAppearance.MouseOverBackColor = Theme.ContentBg
                 b.FlatAppearance.MouseDownBackColor = Theme.ContentBg
@@ -89,12 +103,18 @@ Namespace Forms
             indicator.BringToFront()
 
             AddHandler page.Resize, Sub() LayoutCards()
+            AddHandler Me.Resize, Sub() LayoutCards()
             SelectTab(0)
         End Sub
 
         Private ReadOnly tabBtns As New List(Of Button)()
         Private ReadOnly cards As New List(Of Control)()
         Private indicator As Panel
+        Private strip As Panel
+        Private lblTitle, lblSubtitle As Label
+        Private selectedTab As Integer
+        ''' <summary>Left edge and width of the centred column (title, tabs and card share it).</summary>
+        Private columnX As Integer, columnW As Integer = 760
 
         Private Sub SelectTab(idx As Integer)
             validator.ClearAll()
@@ -103,18 +123,51 @@ Namespace Forms
                 tabBtns(i).ForeColor = If(i = idx, Theme.AccentDeep, Theme.TextMuted)
                 tabBtns(i).Font = Theme.AppFont(11.0F, If(i = idx, FontStyle.Bold, FontStyle.Regular))
             Next
-            indicator.SetBounds(tabBtns(idx).Left, indicator.Parent.Height - 3, tabBtns(idx).Width, 3)
+            selectedTab = idx
             LayoutCards()
         End Sub
 
-        ''' <summary>The open section sits at a comfortable reading width, not stretched edge to edge.</summary>
+        ''' <summary>
+        ''' The open section sits at a comfortable reading width, centred with equal space on
+        ''' both sides. The page title and the tabs line up with the card's left edge, so the
+        ''' whole screen reads as one balanced column instead of hugging the left.
+        ''' </summary>
         Private Sub LayoutCards()
-            Dim w = Math.Max(420, Math.Min(760, page.ClientSize.Width - 6))
+            If page Is Nothing OrElse cards.Count = 0 Then Return
+            Dim avail = page.ClientSize.Width
+            columnW = Math.Max(420, Math.Min(760, avail - 6))
+            columnX = Math.Max(0, (avail - columnW) \ 2)
             Dim scroll = page.AutoScrollPosition
             For Each c In cards
-                c.SetBounds(scroll.X, 18 + scroll.Y, w, c.Height)
+                c.SetBounds(columnX + scroll.X, 18 + scroll.Y, columnW, c.Height)
             Next
+
+            ' Title and tabs follow the column.
+            lblTitle.Left = columnX
+            lblSubtitle.Left = columnX + 2
+            Dim x = columnX
+            For Each b In tabBtns
+                b.Left = x
+                x += b.Width + 6
+            Next
+            Dim sel = tabBtns(selectedTab)
+            indicator.SetBounds(sel.Left, strip.Height - 3, sel.Width, 3)
+            strip.Invalidate()
         End Sub
+
+        ''' <summary>Several cards in one tab, top to bottom with a gap - each keeps its own Save button.</summary>
+        Private Function Stack(ParamArray parts As Control()) As Control
+            Const Gap As Integer = 18
+            Dim holder As New Panel With {.BackColor = Theme.ContentBg,
+                                          .Height = parts.Sum(Function(c) c.Height) + Gap * (parts.Length - 1)}
+            ' Docked Top in reverse so the first part ends up on top.
+            For i = parts.Length - 1 To 0 Step -1
+                parts(i).Dock = DockStyle.Top
+                holder.Controls.Add(parts(i))
+                If i > 0 Then holder.Controls.Add(New Panel With {.Dock = DockStyle.Top, .Height = Gap, .BackColor = Theme.ContentBg})
+            Next
+            Return holder
+        End Function
 
         Private Function SectionCard(title As String, subtitle As String, height As Integer) As RoundedPanel
             Dim card As New RoundedPanel With {.Height = height, .FillColor = Theme.CardBg, .BackColor = Theme.ContentBg, .AccentStrip = True}
@@ -130,10 +183,11 @@ Namespace Forms
             card.Controls.Add(New Label With {.Text = label, .AutoSize = True, .ForeColor = Theme.TextMuted, .BackColor = Theme.CardBg,
                                               .Font = Theme.AppFont(8.5F, FontStyle.Bold), .Location = New Point(24, y)})
             Dim t As New TextBox With {.Location = New Point(24, y + 21), .Width = 360, .Font = Theme.AppFont(10.5F),
-                                       .BorderStyle = BorderStyle.FixedSingle, .MaxLength = maxLen, .BackColor = Theme.CardBg,
-                                       .Anchor = AnchorStyles.Top Or AnchorStyles.Left Or AnchorStyles.Right}
-            AddHandler card.Resize, Sub() t.Width = Math.Max(200, card.Width - 52)
+                                       .MaxLength = maxLen, .Anchor = AnchorStyles.Top Or AnchorStyles.Left}
             card.Controls.Add(t)
+            ' The rounded field host is what sits in the card, so it is the one that stretches.
+            Dim host = FieldBox.Wrap(t, If(password, FieldBox.GlyphLock, Nothing))
+            AddHandler card.Resize, Sub() host.Width = Math.Max(200, card.Width - 52)
             If password Then PasswordToggle.Attach(t)
             Return t
         End Function
@@ -148,11 +202,11 @@ Namespace Forms
 
         ' ================= Business profile =================
         Private Function BuildBusinessCard() As Control
-            Dim card = SectionCard("Business Profile", "Printed at the top of every report.", 340)
+            Dim card = SectionCard("Business Profile", "Printed at the top of every report.", 388)
             txtBizName = Field(card, "BUSINESS NAME", 80, 100)
-            txtBizAddress = Field(card, "ADDRESS", 146, 200)
-            txtBizContact = Field(card, "CONTACT NUMBER / EMAIL", 212, 100)
-            SaveButton(card, "Save Business Profile", 278, AddressOf OnSaveBusiness).Width = 200
+            txtBizAddress = Field(card, "ADDRESS", 162, 200)
+            txtBizContact = Field(card, "CONTACT NUMBER / EMAIL", 244, 100)
+            SaveButton(card, "Save Business Profile", 328, AddressOf OnSaveBusiness).Width = 200
             Return card
         End Function
 
@@ -171,31 +225,33 @@ Namespace Forms
 
         ' ================= Stock level rules =================
         Private Function BuildRulesCard() As Control
-            Dim card = SectionCard("Stock Level Rules", "How Supplies, Reports and the Dashboard grade each item.", 340)
+            Dim card = SectionCard("Stock Level Rules", "How Supplies, Reports and the Dashboard grade each item.", 356)
             card.Controls.Add(New Label With {.Text = "CRITICAL WHEN STOCK IS AT OR BELOW", .AutoSize = True, .ForeColor = Theme.TextMuted,
                                               .BackColor = Theme.CardBg, .Font = Theme.AppFont(8.5F, FontStyle.Bold), .Location = New Point(24, 80)})
-            numCritical = New NumericUpDown With {.Location = New Point(24, 101), .Width = 90, .Minimum = 10, .Maximum = 90, .Increment = 5,
-                                                  .Font = Theme.AppFont(10.5F), .BorderStyle = BorderStyle.FixedSingle, .BackColor = Theme.CardBg}
+            numCritical = New NumericUpDown With {.Location = New Point(24, 101), .Width = 100, .Minimum = 10, .Maximum = 90, .Increment = 5,
+                                                  .Font = Theme.AppFont(10.5F)}
             card.Controls.Add(numCritical)
+            FieldBox.Wrap(numCritical)
             card.Controls.Add(New Label With {.Text = "% of the item's reorder level", .AutoSize = True, .ForeColor = Theme.TextDark,
-                                              .BackColor = Theme.CardBg, .Location = New Point(122, 104)})
+                                              .BackColor = Theme.CardBg, .Location = New Point(136, 112)})
 
             card.Controls.Add(New Label With {.Text = "HIGH STOCK WHEN ON HAND IS ABOVE", .AutoSize = True, .ForeColor = Theme.TextMuted,
-                                              .BackColor = Theme.CardBg, .Font = Theme.AppFont(8.5F, FontStyle.Bold), .Location = New Point(24, 146)})
-            numHigh = New NumericUpDown With {.Location = New Point(24, 167), .Width = 90, .Minimum = 1.5D, .Maximum = 10D, .DecimalPlaces = 1,
-                                              .Increment = 0.5D, .Font = Theme.AppFont(10.5F), .BorderStyle = BorderStyle.FixedSingle, .BackColor = Theme.CardBg}
+                                              .BackColor = Theme.CardBg, .Font = Theme.AppFont(8.5F, FontStyle.Bold), .Location = New Point(24, 158)})
+            numHigh = New NumericUpDown With {.Location = New Point(24, 179), .Width = 100, .Minimum = 1.5D, .Maximum = 10D, .DecimalPlaces = 1,
+                                              .Increment = 0.5D, .Font = Theme.AppFont(10.5F)}
             card.Controls.Add(numHigh)
+            FieldBox.Wrap(numHigh)
             card.Controls.Add(New Label With {.Text = "x the item's reorder level", .AutoSize = True, .ForeColor = Theme.TextDark,
-                                              .BackColor = Theme.CardBg, .Location = New Point(122, 170)})
+                                              .BackColor = Theme.CardBg, .Location = New Point(136, 190)})
 
             lblRulesExample = New Label With {.AutoSize = True, .ForeColor = Theme.TextMuted, .BackColor = Theme.CardBg,
-                                              .Font = Theme.AppFont(9.25F), .Location = New Point(24, 212)}
+                                              .Font = Theme.AppFont(9.25F), .Location = New Point(24, 236)}
             card.Controls.Add(lblRulesExample)
             AddHandler numCritical.ValueChanged, Sub() UpdateRulesExample()
             AddHandler numHigh.ValueChanged, Sub() UpdateRulesExample()
 
-            SaveButton(card, "Save Rules", 262, AddressOf OnSaveRules)
-            Dim reset As New LinkLabel With {.Text = "Reset to defaults", .AutoSize = True, .Location = New Point(210, 273),
+            SaveButton(card, "Save Rules", 290, AddressOf OnSaveRules)
+            Dim reset As New LinkLabel With {.Text = "Reset to defaults", .AutoSize = True, .Location = New Point(210, 301),
                                              .BackColor = Theme.CardBg, .LinkColor = Theme.AccentDeep, .ActiveLinkColor = Theme.AccentDeep}
             AddHandler reset.LinkClicked, Sub()
                                               numCritical.Value = AppSettings.DefaultCriticalPercent
@@ -224,21 +280,21 @@ Namespace Forms
 
         ' ================= Account =================
         Private Function BuildAccountCard() As Control
-            Dim card = SectionCard("My Account", "Logged in as " & _user.Username & ".", 506)
+            Dim card = SectionCard("My Account", If(String.Equals(_user.Username, _user.Role, StringComparison.OrdinalIgnoreCase), "Logged in as " & _user.Username & ".", String.Format("Logged in as {0} ({1}).", _user.Username, _user.Role)), 586)
             txtFullName = Field(card, "DISPLAY NAME", 80, 100)
-            SaveButton(card, "Save Name", 138, AddressOf OnSaveName)
+            SaveButton(card, "Save Name", 162, AddressOf OnSaveName)
 
-            Dim sep As New Panel With {.Location = New Point(24, 194), .Height = 1, .Width = 360, .BackColor = Theme.BorderColor,
+            Dim sep As New Panel With {.Location = New Point(24, 222), .Height = 1, .Width = 360, .BackColor = Theme.BorderColor,
                                        .Anchor = AnchorStyles.Top Or AnchorStyles.Left Or AnchorStyles.Right}
             AddHandler card.Resize, Sub() sep.Width = Math.Max(200, card.Width - 52)
             card.Controls.Add(sep)
             card.Controls.Add(New Label With {.Text = "Change password", .Font = Theme.AppFont(11.0F, FontStyle.Bold), .ForeColor = Theme.TextDark,
-                                              .AutoSize = True, .Location = New Point(22, 206), .BackColor = Theme.CardBg})
-            ' 66px per field leaves room for an error message under each box.
-            txtCurrentPw = Field(card, "CURRENT PASSWORD", 238, 100, True)
-            txtNewPw = Field(card, "NEW PASSWORD (AT LEAST 4 CHARACTERS)", 304, 100, True)
-            txtConfirmPw = Field(card, "CONFIRM NEW PASSWORD", 370, 100, True)
-            SaveButton(card, "Change Password", 444, AddressOf OnChangePassword)
+                                              .AutoSize = True, .Location = New Point(22, 236), .BackColor = Theme.CardBg})
+            ' 82px per field leaves room for an error message under each 40px box.
+            txtCurrentPw = Field(card, "CURRENT PASSWORD", 270, 100, True)
+            txtNewPw = Field(card, "NEW PASSWORD (AT LEAST 4 CHARACTERS)", 352, 100, True)
+            txtConfirmPw = Field(card, "CONFIRM NEW PASSWORD", 434, 100, True)
+            SaveButton(card, "Change Password", 518, AddressOf OnChangePassword)
             Return card
         End Function
 
@@ -284,15 +340,78 @@ Namespace Forms
 
         ' ================= Backup =================
         Private Function BuildBackupCard() As Control
-            Dim card = SectionCard("Database Backup", "Save a full copy of all items, transactions and settings.", 190)
+            Dim card = SectionCard("Backup & Restore", "Save a full copy of all items, transactions, accounts and settings - or load one back.", 330)
+            DirectCast(card.Controls(0), Label).UseMnemonic = False
             Dim cs As New MySqlConnectionStringBuilder(Database.ConnectionString)
             card.Controls.Add(New Label With {.Text = String.Format("Database: {0} on {1}:{2}", cs.Database, cs.Server, cs.Port),
                                               .AutoSize = True, .ForeColor = Theme.TextDark, .BackColor = Theme.CardBg, .Location = New Point(24, 80)})
             lblLastBackup = New Label With {.AutoSize = True, .ForeColor = Theme.TextMuted, .BackColor = Theme.CardBg, .Location = New Point(24, 104)}
             card.Controls.Add(lblLastBackup)
             SaveButton(card, "Back Up Now", 132, AddressOf OnBackup)
+
+            Dim sep As New Panel With {.Location = New Point(24, 192), .Height = 1, .Width = 360, .BackColor = Theme.BorderColor}
+            AddHandler card.Resize, Sub() sep.Width = Math.Max(200, card.Width - 52)
+            card.Controls.Add(sep)
+            card.Controls.Add(New Label With {.Text = "Restore from a backup", .Font = Theme.AppFont(11.0F, FontStyle.Bold), .ForeColor = Theme.TextDark,
+                                              .AutoSize = True, .Location = New Point(22, 204), .BackColor = Theme.CardBg})
+            card.Controls.Add(New Label With {.Text = "Replaces everything now in the system with the chosen backup. A safety copy of" & vbCrLf &
+                                                      "the current data is saved first, and everyone signs in again afterwards.",
+                                              .AutoSize = True, .ForeColor = Theme.TextMuted, .BackColor = Theme.CardBg,
+                                              .Font = Theme.AppFont(9.25F), .Location = New Point(24, 230)})
+            Dim btnRestore As New Button With {.Text = "Restore Backup...", .Location = New Point(24, 274), .Width = 170}
+            UiHelpers.StyleSecondaryButton(btnRestore)
+            btnRestore.ForeColor = Theme.DangerRed
+            btnRestore.FlatAppearance.BorderColor = Theme.DangerRed
+            AddHandler btnRestore.Click, AddressOf OnRestore
+            card.Controls.Add(btnRestore)
             Return card
         End Function
+
+        ''' <summary>Test hooks: restore this file / skip the confirmation.</summary>
+        Friend Shared RestorePathOverride As String
+
+        Private Sub OnRestore(sender As Object, e As EventArgs)
+            Dim source = RestorePathOverride
+            If source Is Nothing Then
+                Using ofd As New OpenFileDialog With {.Filter = "SQL backup (*.sql)|*.sql", .Title = "Choose a backup to restore"}
+                    If ofd.ShowDialog(Me.FindForm()) <> DialogResult.OK Then Return
+                    source = ofd.FileName
+                End Using
+                Dim info As New IO.FileInfo(source)
+                If Not AppModal.Confirm(Me, "Restore this backup?",
+                        String.Format("The backup {0} (saved {1:MMM d, yyyy h:mm tt}) will REPLACE all current items, stock history, accounts and settings." &
+                                      vbCrLf & vbCrLf & "A safety copy of the current data is saved first. You will be signed out when it finishes.",
+                                      info.Name, info.LastWriteTime),
+                        "Restore", danger:=True) Then Return
+            End If
+
+            ' Safety copy first, next to the app, so a wrong pick can be undone.
+            Dim safetyDir = IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "RJA Inventory Backups")
+            Dim safety = IO.Path.Combine(safetyDir, "before_restore_" & DateTime.Now.ToString("yyyy-MM-dd_HHmmss") & ".sql")
+            Dim err As String = Nothing
+            Me.Cursor = Cursors.WaitCursor
+            Try
+                IO.Directory.CreateDirectory(safetyDir)
+                err = BackupService.Run(safety)
+                If err IsNot Nothing Then
+                    err = "The safety copy could not be made, so nothing was restored." & vbCrLf & err
+                Else
+                    err = BackupService.Restore(source)
+                    If err Is Nothing Then Database.Initialize()   ' upgrades an older backup (e.g. adds the Role column)
+                End If
+            Catch ex As Exception
+                err = "The restore failed: " & ex.Message
+            Finally
+                Me.Cursor = Cursors.Default
+            End Try
+            If err IsNot Nothing Then
+                AppModal.ErrorBox(Me, err, "Restore failed")
+                Return
+            End If
+            AppModal.Success(Me, "The backup was restored. A copy of the data from before the restore was saved to:" & vbCrLf & safety &
+                                 vbCrLf & vbCrLf & "Please sign in again.", "Restore complete")
+            RaiseEvent DatabaseRestored()
+        End Sub
 
         Private Sub OnBackup(sender As Object, e As EventArgs)
             Dim target = BackupPathOverride
@@ -335,13 +454,14 @@ Namespace Forms
 
         ' ================= load =================
         Private Sub LoadValues()
+            txtFullName.Text = _user.FullName
+            If Not _user.IsAdmin Then Return
             txtBizName.Text = AppSettings.BusinessName
             txtBizAddress.Text = AppSettings.BusinessAddress
             txtBizContact.Text = AppSettings.BusinessContact
             numCritical.Value = AppSettings.CriticalPercent
             numHigh.Value = AppSettings.HighMultiplier
             UpdateRulesExample()
-            txtFullName.Text = _user.FullName
             ShowLastBackup()
         End Sub
     End Class

@@ -58,7 +58,7 @@ Namespace UI
             Dim btnConfirm As New Button With {.Text = confirmText, .Size = New Size(112, 38),
                                                .FlatStyle = FlatStyle.Flat, .BackColor = accent, .ForeColor = Color.White,
                                                .Font = Theme.AppFont(10.0F, FontStyle.Bold), .Cursor = Cursors.Hand, .DialogResult = DialogResult.Yes}
-            btnConfirm.FlatAppearance.BorderSize = 0
+            ButtonSkin.Apply(btnConfirm, ButtonKind.Custom, accent, Theme.ReadableOn(accent))
             btnConfirm.Location = New Point(Me.ClientSize.Width - 24 - btnConfirm.Width, btnTop)
             Me.Controls.Add(btnConfirm)
             Me.AcceptButton = btnConfirm

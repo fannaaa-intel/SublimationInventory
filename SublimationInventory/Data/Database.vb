@@ -59,8 +59,13 @@ Namespace Data
     UserId INT AUTO_INCREMENT PRIMARY KEY,
     Username VARCHAR(50) NOT NULL,
     PasswordHash VARCHAR(200) NOT NULL,
-    FullName VARCHAR(100) NULL
+    FullName VARCHAR(100) NULL,
+    Role VARCHAR(20) NOT NULL DEFAULT 'Admin'
 ) ENGINE=InnoDB;"
+
+            ' Added in the Cashier revision - older databases (and restored older backups) gain the column here.
+            ' Existing accounts become Admin, so nobody loses access.
+            Dim roleUpgrade = "ALTER TABLE Users ADD COLUMN IF NOT EXISTS Role VARCHAR(20) NOT NULL DEFAULT 'Admin'"
 
             Dim itemsDdl =
 "CREATE TABLE IF NOT EXISTS Items(
@@ -95,6 +100,7 @@ Namespace Data
             Using conn = GetConnection()
                 conn.Open()
                 Exec(conn, usersDdl)
+                Exec(conn, roleUpgrade)
                 Exec(conn, itemsDdl)
                 Exec(conn, txDdl)
                 Exec(conn, settingsDdl)
@@ -113,12 +119,12 @@ Namespace Data
 
                 ' --- Admin user ---
                 If Convert.ToInt32(Scalar(conn, "SELECT COUNT(*) FROM Users")) = 0 Then
-                    Using cmd As New MySqlCommand("INSERT INTO Users(Username,PasswordHash,FullName) VALUES(@u,@h,@f)", conn)
-                        cmd.Parameters.AddWithValue("@u", "Inventory")
-                        cmd.Parameters.AddWithValue("@h", AuthService.HashPassword("1234"))
-                        cmd.Parameters.AddWithValue("@f", "Inventory")
-                        cmd.ExecuteNonQuery()
-                    End Using
+                    InsertUser(conn, "Inventory", "1234", "Inventory", Models.User.RoleAdmin)
+                End If
+
+                ' --- Cashier user (Cashier / 1234) - created once if no cashier account exists ---
+                If Convert.ToInt32(Scalar(conn, "SELECT COUNT(*) FROM Users WHERE Role='Cashier' OR Username='Cashier'")) = 0 Then
+                    InsertUser(conn, "Cashier", "1234", "Cashier", Models.User.RoleCashier)
                 End If
 
                 ' --- Sample items + transactions ---
@@ -138,6 +144,16 @@ Namespace Data
                     InsertTx(conn, shirtId, "Out", 12, DateTime.Now.AddDays(-2), Nothing, "Used in order", "Order #1043")
                     InsertTx(conn, mugId, "Out", 6, DateTime.Now.AddDays(-1), Nothing, "Sample", "Trade show samples")
                 End If
+            End Using
+        End Sub
+
+        Private Sub InsertUser(conn As MySqlConnection, username As String, password As String, fullName As String, role As String)
+            Using cmd As New MySqlCommand("INSERT INTO Users(Username,PasswordHash,FullName,Role) VALUES(@u,@h,@f,@r)", conn)
+                cmd.Parameters.AddWithValue("@u", username)
+                cmd.Parameters.AddWithValue("@h", AuthService.HashPassword(password))
+                cmd.Parameters.AddWithValue("@f", fullName)
+                cmd.Parameters.AddWithValue("@r", role)
+                cmd.ExecuteNonQuery()
             End Using
         End Sub
 

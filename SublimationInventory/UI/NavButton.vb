@@ -4,8 +4,8 @@ Imports System.Windows.Forms
 
 Namespace UI
     ''' <summary>
-    ''' Sidebar navigation button drawn as a cream "pill" on the navy rail, with a
-    ''' line-art glyph on the left and a chevron on the right. Active state fills gold.
+    ''' Sidebar navigation item on the navy rail with a line-art glyph. The active
+    ''' screen gets a filled row, a gold indicator bar and a gold icon.
     ''' </summary>
     Public Class NavButton
         Inherits Button
@@ -47,16 +47,19 @@ Namespace UI
         End Property
         Private _danger As Boolean
 
+        ''' <summary>Small keyboard hint drawn on the right, e.g. "Ctrl+1".</summary>
+        Public Property ShortcutHint As String = ""
+
         Public Sub New()
             SetStyle(ControlStyles.UserPaint Or ControlStyles.AllPaintingInWmPaint Or
                      ControlStyles.OptimizedDoubleBuffer Or ControlStyles.ResizeRedraw, True)
             FlatStyle = FlatStyle.Flat
             FlatAppearance.BorderSize = 0
             BackColor = Theme.SidebarBg
-            ForeColor = Theme.SidebarItemText
-            Font = Theme.AppFont(10.5F, FontStyle.Bold)
+            ForeColor = Theme.TextOnNavy
+            Font = Theme.AppFont(10.5F)
             Cursor = Cursors.Hand
-            Height = 52
+            Height = 46
         End Sub
 
         Protected Overrides Sub OnMouseEnter(e As EventArgs)
@@ -69,12 +72,26 @@ Namespace UI
             _hover = False : Invalidate()
         End Sub
 
+        Protected Overrides Sub OnGotFocus(e As EventArgs)
+            MyBase.OnGotFocus(e)
+            Invalidate()
+        End Sub
+
+        Protected Overrides Sub OnLostFocus(e As EventArgs)
+            MyBase.OnLostFocus(e)
+            Invalidate()
+        End Sub
+
+        ''' <summary>
+        ''' Modern rail item: no fill at rest, a soft lighter-navy fill on hover, and for the
+        ''' current screen a filled row with a gold indicator bar, gold icon and white text.
+        ''' </summary>
         Protected Overrides Sub OnPaint(pe As PaintEventArgs)
             Dim g = pe.Graphics
             g.SmoothingMode = SmoothingMode.AntiAlias
             g.Clear(Theme.SidebarBg)
 
-            Dim rect = New Rectangle(14, 4, Width - 28, Height - 8)
+            Dim rect = New Rectangle(12, 3, Width - 24, Height - 6)
             If rect.Width <= 0 OrElse rect.Height <= 0 Then Return
 
             If _danger Then
@@ -82,56 +99,79 @@ Namespace UI
                 Return
             End If
 
-            ' Pill face: gold when active, cream at rest, slightly darker on hover.
-            Dim face As Color
             Dim fore As Color
+            Dim iconColor As Color
+            Dim fill As Color = Color.Empty
             If _active Then
-                face = Theme.Accent
+                fill = Theme.NavActiveBg
                 fore = Color.White
+                iconColor = Theme.Accent
             ElseIf _hover Then
-                face = Theme.Shift(Theme.SidebarItemBg, -0.06F)
-                fore = Theme.SidebarItemText
+                fill = Theme.NavHoverBg
+                fore = Color.White
+                iconColor = Color.White
             Else
-                face = Theme.SidebarItemBg
-                fore = Theme.SidebarItemText
+                fore = Theme.TextOnNavy
+                iconColor = Theme.TextOnNavy
             End If
 
-            ' Soft drop shadow so the pill lifts off the navy rail.
-            Using shadow = Theme.RoundedRect(New Rectangle(rect.X + 1, rect.Y + 2, rect.Width, rect.Height), 10)
-                Using b As New SolidBrush(Color.FromArgb(40, 0, 0, 0))
-                    g.FillPath(b, shadow)
+            If Not fill.IsEmpty Then
+                Using path = Theme.RoundedRect(rect, 10)
+                    Using b As New SolidBrush(fill)
+                        g.FillPath(b, path)
+                    End Using
                 End Using
-            End Using
-
-            Using path = Theme.RoundedRect(rect, 10)
-                Using b As New SolidBrush(face)
-                    g.FillPath(b, path)
+            End If
+            If _active Then
+                ' Gold indicator bar hugging the left edge of the selected row.
+                Using path = Theme.RoundedRect(New Rectangle(rect.X, rect.Y + 11, 4, rect.Height - 22), 2)
+                    Using b As New SolidBrush(Theme.Accent)
+                        g.FillPath(b, path)
+                    End Using
                 End Using
+            End If
+            If Focused AndAlso ShowFocusCues Then
+                Using path = Theme.RoundedRect(Rectangle.Inflate(rect, -1, -1), 9)
+                    Using p As New Pen(Color.FromArgb(160, Theme.Accent), 1.4F)
+                        g.DrawPath(p, path)
+                    End Using
+                End Using
+            End If
+
+            DrawGlyph(g, _glyph, rect.X + 16, rect.Y + (rect.Height \ 2) - 9, iconColor)
+
+            Dim hintW = 0
+            If Not String.IsNullOrEmpty(ShortcutHint) AndAlso (_hover OrElse _active) Then
+                Using f = Theme.AppFont(8.0F)
+                    hintW = TextRenderer.MeasureText(ShortcutHint, f).Width + 6
+                    TextRenderer.DrawText(g, ShortcutHint, f, New Rectangle(rect.Right - hintW - 8, rect.Y, hintW, rect.Height),
+                                          Color.FromArgb(150, 154, 190), TextFormatFlags.Right Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix)
+                End Using
+            End If
+
+            Using f = Theme.AppFont(10.5F, If(_active, FontStyle.Bold, FontStyle.Regular))
+                Dim txtRect = New Rectangle(rect.X + 46, rect.Y, rect.Width - 50 - hintW, rect.Height)
+                TextRenderer.DrawText(g, Text, f, txtRect, fore,
+                                      TextFormatFlags.Left Or TextFormatFlags.VerticalCenter Or TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix)
             End Using
-
-            DrawGlyph(g, _glyph, rect.X + 14, rect.Y + (rect.Height \ 2) - 9, fore)
-
-            Dim txtRect = New Rectangle(rect.X + 44, rect.Y, rect.Width - 48, rect.Height)
-            TextRenderer.DrawText(g, Text, Font, txtRect, fore,
-                                  TextFormatFlags.Left Or TextFormatFlags.VerticalCenter Or TextFormatFlags.EndEllipsis)
         End Sub
 
-        ''' <summary>Destructive style: solid red pill, brighter on hover.</summary>
+        ''' <summary>Destructive style: soft red text at rest, a solid red row on hover.</summary>
         Private Sub PaintDanger(g As Graphics, rect As Rectangle)
-            Dim fill = If(_hover, Theme.Shift(Theme.DangerRed, 0.12F), Theme.DangerRed)
-            Dim fore = Color.White
-
-            Using path = Theme.RoundedRect(rect, 10)
-                Using b As New SolidBrush(fill)
-                    g.FillPath(b, path)
+            Dim fore = If(_hover, Color.White, Color.FromArgb(244, 150, 146))
+            If _hover Then
+                Using path = Theme.RoundedRect(rect, 10)
+                    Using b As New SolidBrush(Theme.DangerRed)
+                        g.FillPath(b, path)
+                    End Using
                 End Using
-            End Using
+            End If
 
-            DrawGlyph(g, "Exit", rect.X + 14, rect.Y + (rect.Height \ 2) - 9, fore)
+            DrawGlyph(g, "Exit", rect.X + 16, rect.Y + (rect.Height \ 2) - 9, fore)
 
-            Dim txtRect = New Rectangle(rect.X + 44, rect.Y, rect.Width - 48, rect.Height)
+            Dim txtRect = New Rectangle(rect.X + 46, rect.Y, rect.Width - 50, rect.Height)
             TextRenderer.DrawText(g, Text, Font, txtRect, fore,
-                                  TextFormatFlags.Left Or TextFormatFlags.VerticalCenter Or TextFormatFlags.EndEllipsis)
+                                  TextFormatFlags.Left Or TextFormatFlags.VerticalCenter Or TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix)
         End Sub
 
         ''' <summary>18x18 line-art icons drawn with GDI+ so no icon font or image asset is needed.</summary>

@@ -15,7 +15,7 @@ Namespace UI
         Public Property BorderColor As Color = Theme.BorderColor
         Public Property DrawBorder As Boolean = True
 
-        ''' <summary>Draws a soft drop shadow so cards lift off the cream page.</summary>
+        ''' <summary>Draws a soft drop shadow so cards lift off the page canvas.</summary>
         Public Property DrawShadow As Boolean = True
 
         ''' <summary>Optional gold accent strip along the top edge of the card.</summary>
@@ -40,7 +40,7 @@ Namespace UI
             If DrawShadow Then
                 For i = inset To 1 Step -1
                     Using sp = Theme.RoundedRect(New Rectangle(i, i, rect.Width, rect.Height), CornerRadius)
-                        Using b As New SolidBrush(Color.FromArgb(10, 40, 35, 20))
+                        Using b As New SolidBrush(Color.FromArgb(9, 20, 24, 60))
                             g.FillPath(b, sp)
                         End Using
                     End Using
@@ -56,7 +56,7 @@ Namespace UI
                     Dim old = g.Clip
                     g.SetClip(path)
                     Using b As New SolidBrush(Theme.Accent)
-                        g.FillRectangle(b, rect.X, rect.Y, rect.Width, 4)
+                        g.FillRectangle(b, rect.X, rect.Y, rect.Width, 3)
                     End Using
                     g.Clip = old
                 End If

@@ -11,10 +11,21 @@ Namespace UI
             btn.FlatAppearance.MouseOverBackColor = Theme.AccentHover
             btn.FlatAppearance.MouseDownBackColor = Theme.AccentDeep
             btn.BackColor = Theme.Accent
-            btn.ForeColor = Color.White
+            ' Navy on gold reads at ~7:1; white on gold was only ~2.3:1.
+            btn.ForeColor = Theme.SidebarBg
             btn.Font = Theme.AppFont(10.0F, FontStyle.Bold)
             btn.Cursor = Cursors.Hand
             btn.Height = 38
+            ButtonSkin.Apply(btn, ButtonKind.Primary)
+        End Sub
+
+        ''' <summary>Red solid button - for destructive actions.</summary>
+        Public Sub StyleDangerButton(btn As Button)
+            btn.BackColor = Theme.DangerRed
+            btn.ForeColor = Color.White
+            btn.Font = Theme.AppFont(10.0F, FontStyle.Bold)
+            btn.Height = 38
+            ButtonSkin.Apply(btn, ButtonKind.Danger)
         End Sub
 
         ''' <summary>Navy solid button - for primary actions that sit next to a gold one.</summary>
@@ -28,6 +39,7 @@ Namespace UI
             btn.Font = Theme.AppFont(10.0F, FontStyle.Bold)
             btn.Cursor = Cursors.Hand
             btn.Height = 38
+            ButtonSkin.Apply(btn, ButtonKind.Navy)
         End Sub
 
         Public Sub StyleSecondaryButton(btn As Button)
@@ -37,9 +49,10 @@ Namespace UI
             btn.FlatAppearance.MouseOverBackColor = Theme.SelectedRow
             btn.BackColor = Theme.CardBg
             btn.ForeColor = Theme.TextDark
-            btn.Font = Theme.AppFont(10.0F)
+            btn.Font = Theme.AppFont(10.0F, FontStyle.Bold)
             btn.Cursor = Cursors.Hand
             btn.Height = 38
+            ButtonSkin.Apply(btn, ButtonKind.Secondary)
         End Sub
 
         ''' <summary>Peso currency symbol (U+20B1), built from a code point so file encoding can't break it.</summary>
@@ -100,25 +113,165 @@ Namespace UI
                 End Sub
         End Sub
 
+        ''' <summary>One clickable icon inside an icon column.</summary>
+        Public Class GridIcon
+            ''' <summary>Segoe MDL2 Assets code point, e.g. IconEdit.</summary>
+            Public Property Glyph As Char
+            ''' <summary>Shown if the icon font is missing (Windows 7/8).</summary>
+            Public Property Fallback As String
+            Public Property Color As Color
+            Public Property Tooltip As String
+            ''' <summary>Called with the clicked row's index.</summary>
+            Public Property OnClick As Action(Of Integer)
+        End Class
+
+        Public ReadOnly IconEdit As Char = ChrW(&HE70F)
+        Public ReadOnly IconDelete As Char = ChrW(&HE74D)
+        Public ReadOnly IconCancel As Char = ChrW(&HE711)
+
+        Private Const IconFontName As String = "Segoe MDL2 Assets"
+        Private ReadOnly _iconFontInstalled As Boolean = IconFontPresent()
+
+        Private Function IconFontPresent() As Boolean
+            Using fonts As New System.Drawing.Text.InstalledFontCollection()
+                Return fonts.Families.Any(Function(f) f.Name = IconFontName)
+            End Using
+        End Function
+        Private Const IconSlot As Integer = 34
+
+        ''' <summary>
+        ''' Adds an unsortable column of small icon buttons (edit, delete, remove...) to the
+        ''' end of the grid, each with a hover circle, its own tooltip and a click action.
+        ''' Icons replace rows of text buttons: the action sits on the row it acts on.
+        ''' </summary>
+        Public Function AddIconColumn(grid As DataGridView, name As String, header As String,
+                                      ParamArray icons As GridIcon()) As DataGridViewColumn
+            Dim col As New DataGridViewTextBoxColumn With {.Name = name, .HeaderText = header,
+                .SortMode = DataGridViewColumnSortMode.NotSortable, .AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+                .Width = Math.Max(TextRenderer.MeasureText(header, Theme.AppFont(11.0F, FontStyle.Bold)).Width + 24,
+                                  icons.Length * IconSlot + 22),
+                .Resizable = DataGridViewTriState.False}
+            col.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter
+            grid.Columns.Add(col)
+
+            Dim hoverRow = -1, hoverSlot = -1
+            Dim tip As New ToolTip With {.InitialDelay = 250, .ReshowDelay = 80}
+            AddHandler grid.Disposed, Sub() tip.Dispose()
+
+            Dim slotRect = Function(cell As Rectangle, i As Integer) As Rectangle
+                               Dim total = icons.Length * IconSlot
+                               Dim x0 = cell.X + (cell.Width - total) \ 2
+                               Return New Rectangle(x0 + i * IconSlot + 2, cell.Y + (cell.Height - 30) \ 2, IconSlot - 4, 30)
+                           End Function
+            Dim slotAt = Function(cellWidth As Integer, x As Integer) As Integer
+                             Dim total = icons.Length * IconSlot
+                             Dim rel = x - (cellWidth - total) \ 2
+                             If rel < 0 OrElse rel >= total Then Return -1
+                             Return rel \ IconSlot
+                         End Function
+
+            AddHandler grid.CellPainting,
+                Sub(s, e)
+                    If e.RowIndex < 0 OrElse e.ColumnIndex <> col.Index Then Return
+                    Dim selected = (e.State And DataGridViewElementStates.Selected) <> 0
+                    e.PaintBackground(e.CellBounds, selected)
+                    e.Graphics.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias
+                    For i = 0 To icons.Length - 1
+                        Dim r = slotRect(e.CellBounds, i)
+                        If e.RowIndex = hoverRow AndAlso i = hoverSlot Then
+                            Using b As New SolidBrush(Color.FromArgb(36, icons(i).Color))
+                                Using path = Theme.RoundedRect(r, 8)
+                                    e.Graphics.FillPath(b, path)
+                                End Using
+                            End Using
+                        End If
+                        ' Selection is a light tint now, so icons keep their own colour.
+                        Dim fore = icons(i).Color
+                        If _iconFontInstalled Then
+                            Using f As New Font(IconFontName, 12.0F)
+                                TextRenderer.DrawText(e.Graphics, icons(i).Glyph.ToString(), f, r, fore,
+                                                      TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPadding)
+                            End Using
+                        Else
+                            Using f = Theme.AppFont(11.0F, FontStyle.Bold)
+                                TextRenderer.DrawText(e.Graphics, icons(i).Fallback, f, r, fore,
+                                                      TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter)
+                            End Using
+                        End If
+                    Next
+                    e.Handled = True
+                End Sub
+
+            AddHandler grid.CellMouseMove,
+                Sub(s, e)
+                    Dim row = -1, slot = -1
+                    If e.RowIndex >= 0 AndAlso e.ColumnIndex = col.Index Then
+                        slot = slotAt(grid.Columns(e.ColumnIndex).Width, e.X)
+                        If slot >= 0 Then row = e.RowIndex
+                    End If
+                    If row = hoverRow AndAlso slot = hoverSlot Then Return
+                    Dim oldRow = hoverRow
+                    hoverRow = row : hoverSlot = If(row < 0, -1, slot)
+                    If oldRow >= 0 AndAlso oldRow < grid.Rows.Count Then grid.InvalidateCell(col.Index, oldRow)
+                    If row >= 0 Then
+                        grid.InvalidateCell(col.Index, row)
+                        Dim pt = grid.PointToClient(Cursor.Position)
+                        tip.Show(icons(slot).Tooltip, grid, pt.X + 12, pt.Y + 18, 2500)
+                    Else
+                        tip.Hide(grid)
+                    End If
+                End Sub
+            Dim clear As Action = Sub()
+                                      If hoverRow >= 0 AndAlso hoverRow < grid.Rows.Count Then grid.InvalidateCell(col.Index, hoverRow)
+                                      hoverRow = -1 : hoverSlot = -1
+                                      tip.Hide(grid)
+                                  End Sub
+            AddHandler grid.CellMouseLeave, Sub(s, e) If e.ColumnIndex = col.Index Then clear()
+            AddHandler grid.MouseLeave, Sub() clear()
+            AddHandler grid.RowsRemoved, Sub()
+                                             hoverRow = -1
+                                             hoverSlot = -1
+                                         End Sub
+
+            AddHandler grid.CellMouseClick,
+                Sub(s, e)
+                    If e.Button <> MouseButtons.Left OrElse e.RowIndex < 0 OrElse e.ColumnIndex <> col.Index Then Return
+                    Dim slot = slotAt(grid.Columns(e.ColumnIndex).Width, e.X)
+                    If slot < 0 Then Return
+                    tip.Hide(grid)
+                    Dim rowIndex = e.RowIndex
+                    ' Deferred: the action usually rebuilds the grid, which must not happen mid-click.
+                    grid.BeginInvoke(New Action(Sub() icons(slot).OnClick.Invoke(rowIndex)))
+                End Sub
+            Return col
+        End Function
+
+        ''' <summary>True when the mouse event is on an icon column (so a row double-click can ignore it).</summary>
+        Public Function IsIconColumn(grid As DataGridView, columnIndex As Integer, name As String) As Boolean
+            Return columnIndex >= 0 AndAlso grid.Columns(columnIndex).Name = name
+        End Function
+
         ''' <summary>Adds a row and tags one cell with a pill in one call.</summary>
         Public Sub SetPill(row As DataGridViewRow, columnName As String, pill As Pill)
             row.Cells(columnName).Tag = pill
         End Sub
 
         Public Sub StyleGrid(grid As DataGridView)
-            grid.BorderStyle = BorderStyle.FixedSingle
+            ' Modern table: borderless (the card is the frame), light header, row separators
+            ' instead of zebra stripes and a soft tinted selection that keeps text dark.
+            grid.BorderStyle = BorderStyle.None
             grid.BackgroundColor = Theme.CardBg
             grid.EnableHeadersVisualStyles = False
-            grid.ColumnHeadersDefaultCellStyle.BackColor = Theme.SidebarBg
-            grid.ColumnHeadersDefaultCellStyle.ForeColor = Theme.TextLight
-            grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Theme.SidebarBg
-            grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Theme.TextLight
-            grid.ColumnHeadersDefaultCellStyle.Font = Theme.AppFont(11.0F, FontStyle.Bold)
+            grid.ColumnHeadersDefaultCellStyle.BackColor = Theme.GridHeaderBg
+            grid.ColumnHeadersDefaultCellStyle.ForeColor = Theme.TextMuted
+            grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Theme.GridHeaderBg
+            grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Theme.TextMuted
+            grid.ColumnHeadersDefaultCellStyle.Font = Theme.AppFont(9.75F, FontStyle.Bold)
             grid.ColumnHeadersDefaultCellStyle.Padding = New Padding(12, 0, 8, 0)
             grid.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft
             ' One-line headers: a header wrapped over two lines is harder to scan than a slightly wider column.
             grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False
-            grid.ColumnHeadersHeight = 48
+            grid.ColumnHeadersHeight = 44
             grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing
             grid.RowHeadersVisible = False
             grid.AllowUserToAddRows = False
@@ -131,22 +284,30 @@ Namespace UI
             grid.AllowUserToOrderColumns = False
             grid.RowTemplate.Height = 44
             grid.DefaultCellStyle.Font = Theme.AppFont(10.5F)
-            ' Clicked row gets a special blue highlight (signals it's picked for an action).
+            ' Clicked row gets a soft navy tint (signals it's picked for an action).
             grid.DefaultCellStyle.BackColor = Theme.CardBg
             grid.DefaultCellStyle.ForeColor = Theme.TextDark
-            grid.DefaultCellStyle.SelectionBackColor = Theme.Highlight
-            grid.DefaultCellStyle.SelectionForeColor = Color.White
+            grid.DefaultCellStyle.SelectionBackColor = Theme.SelectedRow
+            grid.DefaultCellStyle.SelectionForeColor = Theme.TextDark
             grid.DefaultCellStyle.Padding = New Padding(12, 0, 8, 0)
             grid.DefaultCellStyle.WrapMode = DataGridViewTriState.False
-            grid.GridColor = Theme.BorderStrong
-            grid.AlternatingRowsDefaultCellStyle.BackColor = Theme.Shift(Theme.CardBg, -0.03F)
-            grid.AlternatingRowsDefaultCellStyle.SelectionBackColor = Theme.Highlight
-            grid.AlternatingRowsDefaultCellStyle.SelectionForeColor = Color.White
+            grid.GridColor = Theme.BorderColor
+            grid.AlternatingRowsDefaultCellStyle.BackColor = Theme.CardBg
+            grid.AlternatingRowsDefaultCellStyle.SelectionBackColor = Theme.SelectedRow
+            grid.AlternatingRowsDefaultCellStyle.SelectionForeColor = Theme.TextDark
             grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
-            grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleVertical
+            grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal
             grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None
             grid.ScrollBars = ScrollBars.Vertical
             grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None
+            ' Hairline under the header row (header borders are off so columns don't look boxed).
+            AddHandler grid.Paint, Sub(sender, e)
+                                       Dim gv = DirectCast(sender, DataGridView)
+                                       If Not gv.ColumnHeadersVisible Then Return
+                                       Using p As New Pen(Theme.BorderStrong)
+                                           e.Graphics.DrawLine(p, 0, gv.ColumnHeadersHeight - 1, gv.Width, gv.ColumnHeadersHeight - 1)
+                                       End Using
+                                   End Sub
 
 
             ' --- Row hover that respects each row's own colour (e.g. low-stock amber) ---
@@ -175,7 +336,7 @@ Namespace UI
                                                 If e.RowIndex = hovered Then Return          ' same row, don't reflash
                                                 clearHover()
                                                 capture(e.RowIndex)
-                                                g.Rows(e.RowIndex).DefaultCellStyle.BackColor = Shade(effBase(e.RowIndex), -14, -18, -26)
+                                                g.Rows(e.RowIndex).DefaultCellStyle.BackColor = Shade(effBase(e.RowIndex), -9, -8, -3)
                                                 hovered = e.RowIndex
                                                 g.Cursor = Cursors.Hand
                                             End Sub

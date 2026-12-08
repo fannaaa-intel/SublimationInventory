@@ -14,11 +14,16 @@ Namespace Forms
         Private contentPanel As Panel
         Private ReadOnly navButtons As New List(Of NavButton)()
         Private _sidebar As Panel
+        Private _current As String = ""
 
         ''' <summary>Sidebar geometry - every layout calculation derives from these.</summary>
-        Private Const SidebarWidth As Integer = 236
-        Private Const LogoSize As Integer = 78
-        Private Const LogoTop As Integer = 30
+        Private Const SidebarWidth As Integer = 248
+        Private Const LogoSize As Integer = 46
+        Private Const LogoTop As Integer = 24
+        Private Const NavTop As Integer = 128
+        Private Const NavPitch As Integer = 50
+        Private Const LogoutHeight As Integer = 54
+        Private Const UserCardHeight As Integer = 64
 
         Public Sub New(user As User)
             _user = user
@@ -38,9 +43,12 @@ Namespace Forms
             ' Open filling the whole screen; the user can still restore/resize.
             Me.WindowState = FormWindowState.Maximized
 
+            Me.KeyPreview = True
             _sidebar = New Panel With {.Dock = DockStyle.Left, .Width = SidebarWidth, .BackColor = Theme.SidebarBg,
-                                       .Padding = New Padding(0, 0, 0, 14)}
+                                       .Padding = New Padding(0, 0, 0, 12)}
+            GetType(Panel).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance Or System.Reflection.BindingFlags.NonPublic).SetValue(_sidebar, True, Nothing)
             AddHandler _sidebar.Paint, AddressOf PaintSidebarProfile
+            AddHandler _sidebar.Resize, Sub() _sidebar.Invalidate()
             Me.Controls.Add(_sidebar)
 
             contentPanel = New Panel With {.Dock = DockStyle.Fill, .BackColor = Theme.ContentBg}
@@ -48,48 +56,122 @@ Namespace Forms
             Me.Controls.Add(contentPanel)
             contentPanel.BringToFront()
 
-            ' Nav order + labels must match the spec exactly.
-            Dim labels = New String() {"Dashboard", "Stock In/Out", "Supplies", "Reports", "Settings"}
-            Dim glyphs = New String() {"Dashboard", "Stock", "Supplies", "Reports", "Settings"}
-            Dim y = LogoTop + LogoSize + 66
-            For i = 0 To labels.Length - 1
-                Dim nb As New NavButton With {.Text = labels(i), .Glyph = glyphs(i), .Left = 0, .Top = y,
-                                              .Width = _sidebar.Width, .Tag = labels(i)}
-                AddHandler nb.Click, Sub(s, ev) ShowScreen(CStr(DirectCast(s, NavButton).Tag))
-                _sidebar.Controls.Add(nb)
-                navButtons.Add(nb)
-                y += 58
-            Next
+            BuildNav()
 
             Dim btnLogout As New NavButton With {.Text = "Log Out", .Dock = DockStyle.Bottom, .Tag = "Logout",
-                                                 .Danger = True, .Height = 62}
+                                                 .Danger = True, .Height = LogoutHeight}
             AddHandler btnLogout.Click, Sub(s, ev) DoLogout()
             _sidebar.Controls.Add(btnLogout)
         End Sub
 
+        ''' <summary>
+        ''' Sidebar buttons for the signed-in role. Admin: everything. Cashier: Dashboard,
+        ''' Stock Out, Supplies (view only) and Settings (own account only).
+        ''' Rebuilt whenever a different user signs in.
+        ''' </summary>
+        Private Sub BuildNav()
+            For Each nb In navButtons
+                _sidebar.Controls.Remove(nb)
+                nb.Dispose()
+            Next
+            navButtons.Clear()
+
+            Dim entries As List(Of Tuple(Of String, String))
+            If _user.IsAdmin Then
+                entries = New List(Of Tuple(Of String, String)) From {
+                    Tuple.Create("Dashboard", "Dashboard"), Tuple.Create("Stock In/Out", "Stock"),
+                    Tuple.Create("Supplies", "Supplies"), Tuple.Create("Reports", "Reports"), Tuple.Create("Settings", "Settings")}
+            Else
+                entries = New List(Of Tuple(Of String, String)) From {
+                    Tuple.Create("Dashboard", "Dashboard"), Tuple.Create("Stock Out", "Stock"),
+                    Tuple.Create("Supplies", "Supplies"), Tuple.Create("Settings", "Settings")}
+            End If
+            Dim y = NavTop
+            Dim n = 1
+            For Each en In entries
+                Dim nb As New NavButton With {.Text = en.Item1, .Glyph = en.Item2, .Left = 0, .Top = y,
+                                              .Width = _sidebar.Width, .Tag = en.Item1, .ShortcutHint = "Ctrl+" & n}
+                AddHandler nb.Click, Sub(s, ev) ShowScreen(CStr(DirectCast(s, NavButton).Tag))
+                _sidebar.Controls.Add(nb)
+                navButtons.Add(nb)
+                y += NavPitch
+                n += 1
+            Next
+        End Sub
+
+        ''' <summary>Ctrl+1..5 jumps between screens; F5 reloads the current one with fresh data.</summary>
+        Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
+            Dim key = keyData And Keys.KeyCode
+            If (keyData And Keys.Modifiers) = Keys.Control AndAlso key >= Keys.D1 AndAlso key <= Keys.D9 Then
+                Dim i = CInt(key) - CInt(Keys.D1)
+                If i < navButtons.Count Then
+                    ShowScreen(CStr(navButtons(i).Tag))
+                    Return True
+                End If
+            End If
+            If keyData = Keys.F5 AndAlso _current <> "" Then
+                ShowScreen(_current)
+                Return True
+            End If
+            Return MyBase.ProcessCmdKey(msg, keyData)
+        End Function
+
         Private Sub PaintSidebarProfile(sender As Object, e As PaintEventArgs)
             Dim g = e.Graphics
             g.SmoothingMode = SmoothingMode.AntiAlias
-            Dim d = LogoSize
-            Dim cx = (SidebarWidth - d) \ 2
-            Dim cy = LogoTop
+            Dim w = _sidebar.Width
 
-            ' Company logo in a gold ring - branding, not a user avatar.
-            Branding.DrawCircular(g, cx, cy, d, Theme.Accent, 2.5F, "RJA")
-
-            Using f = Theme.AppFont(13.0F, FontStyle.Bold)
-                TextRenderer.DrawText(g, "RJA SPORTSWEAR", f, New Rectangle(8, cy + d + 14, SidebarWidth - 16, 22),
-                                      Theme.TextLight, TextFormatFlags.HorizontalCenter Or TextFormatFlags.EndEllipsis Or
-                                      TextFormatFlags.NoPrefix)
+            ' --- Brand: logo + wordmark side by side ---
+            Branding.DrawCircular(g, 22, LogoTop, LogoSize, Theme.Accent, 2.0F, "RJA")
+            Dim textX = 22 + LogoSize + 12
+            Using f = Theme.AppFont(12.5F, FontStyle.Bold)
+                TextRenderer.DrawText(g, "RJA Sportswear", f, New Rectangle(textX, LogoTop + 3, w - textX - 10, 22),
+                                      Theme.TextLight, TextFormatFlags.Left Or TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix)
+            End Using
+            Using f = Theme.AppFont(8.75F)
+                TextRenderer.DrawText(g, "Inventory System", f, New Rectangle(textX, LogoTop + 25, w - textX - 10, 18),
+                                      Theme.TextOnNavy, TextFormatFlags.Left Or TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix)
             End Using
 
-            ' Who is signed in, kept small underneath the brand.
+            ' --- Divider + section label ---
+            Dim divY = LogoTop + LogoSize + 20
+            Using p As New Pen(Theme.SidebarDivider)
+                g.DrawLine(p, 20, divY, w - 20, divY)
+            End Using
+            Using f = Theme.AppFont(8.0F, FontStyle.Bold)
+                TextRenderer.DrawText(g, "MENU", f, New Point(26, divY + 14), Color.FromArgb(130, 134, 172), TextFormatFlags.NoPrefix)
+            End Using
+
+            ' --- Signed-in user card, just above Log Out ---
             Dim nameText = If(String.IsNullOrWhiteSpace(_user.FullName), _user.Username, _user.FullName)
+            Dim cardRect = New Rectangle(12, _sidebar.Height - _sidebar.Padding.Bottom - LogoutHeight - UserCardHeight - 6, w - 24, UserCardHeight)
+            If cardRect.Y < NavTop + navButtons.Count * NavPitch Then Return   ' window too short - nav wins
+            Using path = Theme.RoundedRect(cardRect, 12)
+                Using b As New SolidBrush(Theme.NavHoverBg)
+                    g.FillPath(b, path)
+                End Using
+            End Using
+            Dim av = New Rectangle(cardRect.X + 12, cardRect.Y + (cardRect.Height - 38) \ 2, 38, 38)
+            Using b As New SolidBrush(Theme.Accent)
+                g.FillEllipse(b, av)
+            End Using
+            Using f = Theme.AppFont(10.5F, FontStyle.Bold)
+                TextRenderer.DrawText(g, Theme.Initials(nameText), f, av, Theme.SidebarBg,
+                                      TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.NoPrefix)
+            End Using
+            Dim tx = av.Right + 10
+            Using f = Theme.AppFont(10.0F, FontStyle.Bold)
+                TextRenderer.DrawText(g, nameText, f, New Rectangle(tx, cardRect.Y + 13, cardRect.Right - tx - 8, 20),
+                                      Color.White, TextFormatFlags.Left Or TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix)
+            End Using
             Using f = Theme.AppFont(8.5F)
-                TextRenderer.DrawText(g, "Logged in as " & nameText, f,
-                                      New Rectangle(8, cy + d + 36, SidebarWidth - 16, 18),
-                                      Theme.TextOnNavy, TextFormatFlags.HorizontalCenter Or TextFormatFlags.EndEllipsis Or
-                                      TextFormatFlags.NoPrefix)
+                Dim roleText = If(_user.IsAdmin, "Administrator", If(String.IsNullOrWhiteSpace(_user.Role), "Staff", _user.Role))
+                ' Small status dot = signed in.
+                Using b As New SolidBrush(Color.FromArgb(74, 200, 128))
+                    g.FillEllipse(b, tx, cardRect.Y + 39, 7, 7)
+                End Using
+                TextRenderer.DrawText(g, roleText, f, New Rectangle(tx + 11, cardRect.Y + 34, cardRect.Right - tx - 19, 18),
+                                      Theme.TextOnNavy, TextFormatFlags.Left Or TextFormatFlags.EndEllipsis Or TextFormatFlags.NoPrefix)
             End Using
         End Sub
 
@@ -104,15 +186,18 @@ Namespace Forms
             Dim ctrl As Control = Nothing
             Select Case name
                 Case "Dashboard" : ctrl = New DashboardControl()
-                Case "Stock In/Out" : ctrl = New StockInOutControl()
-                Case "Supplies" : ctrl = New SuppliesControl()
-                Case "Reports" : ctrl = New ReportsControl()
+                Case "Stock In/Out" : ctrl = New StockInOutControl(allowStockIn:=True)
+                Case "Stock Out" : ctrl = New StockInOutControl(allowStockIn:=False)
+                Case "Supplies" : ctrl = New SuppliesControl(canEdit:=_user.IsAdmin)
+                Case "Reports" : If _user.IsAdmin Then ctrl = New ReportsControl()
                 Case "Settings"
                     Dim sc As New SettingsControl(_user)
                     AddHandler sc.ProfileChanged, Sub(u)
                                                       _user = u
                                                       _sidebar.Invalidate()
                                                   End Sub
+                    ' Deferred: the restore runs inside this screen's click handler.
+                    AddHandler sc.DatabaseRestored, Sub() BeginInvoke(New Action(Sub() SignInAgain()))
                     ctrl = sc
             End Select
             If ctrl IsNot Nothing Then
@@ -124,15 +209,21 @@ Namespace Forms
             For Each nb In navButtons
                 nb.Active = (CStr(nb.Tag) = name)
             Next
+            _current = name
         End Sub
 
         Private Sub DoLogout()
             If Not AppModal.Confirm(Me, "Log out?", "You'll be returned to the login screen.", "Log Out") Then Return
+            SignInAgain()
+        End Sub
+
+        Private Sub SignInAgain()
             Me.Hide()
             Using login As New LoginForm()
                 If login.ShowDialog() = DialogResult.OK Then
-                    ' Whoever logs in now owns the session - refresh the sidebar name.
+                    ' Whoever logs in now owns the session - their role decides the sidebar.
                     _user = login.AuthenticatedUser
+                    BuildNav()
                     _sidebar.Invalidate()
                     Me.Show()
                     ShowScreen("Dashboard")

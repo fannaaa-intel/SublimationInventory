@@ -5,11 +5,11 @@ Namespace Data
     Public Module UserRepository
 
         Public Function GetByUsername(username As String) As User
-            Return QueryOne("SELECT UserId,Username,PasswordHash,FullName FROM Users WHERE Username=@p", username)
+            Return QueryOne("SELECT UserId,Username,PasswordHash,FullName,Role FROM Users WHERE Username=@p", username)
         End Function
 
         Public Function GetById(userId As Integer) As User
-            Return QueryOne("SELECT UserId,Username,PasswordHash,FullName FROM Users WHERE UserId=@p", userId)
+            Return QueryOne("SELECT UserId,Username,PasswordHash,FullName,Role FROM Users WHERE UserId=@p", userId)
         End Function
 
         Public Sub UpdateFullName(userId As Integer, fullName As String)
@@ -32,7 +32,8 @@ Namespace Data
                                 .UserId = Convert.ToInt32(r("UserId")),
                                 .Username = Convert.ToString(r("Username")),
                                 .PasswordHash = Convert.ToString(r("PasswordHash")),
-                                .FullName = If(IsDBNull(r("FullName")), "", Convert.ToString(r("FullName")))
+                                .FullName = If(IsDBNull(r("FullName")), "", Convert.ToString(r("FullName"))),
+                                .Role = If(IsDBNull(r("Role")), User.RoleAdmin, Convert.ToString(r("Role")))
                             }
                         End If
                     End Using

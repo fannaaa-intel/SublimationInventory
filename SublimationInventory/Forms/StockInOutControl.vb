@@ -7,38 +7,71 @@ Imports SublimationInventory.UI
 
 Namespace Forms
     ''' <summary>
-    ''' Stock In, Stock Out (one item) and Stock Out (many items in one go).
-    ''' Problems are shown on the field itself (red outline + message) rather than
-    ''' in a message box, every stock out is reviewed before it is saved, and a
-    ''' non-blocking toast confirms what was recorded.
+    ''' Stock In and Stock Out, each as Individual (one item) or Multiple (many items in
+    ''' one go). All four tabs work the same way: fill in, review, confirm. Problems are
+    ''' shown on the field itself (red outline + message) rather than in a message box,
+    ''' every entry is reviewed before it is saved, and a non-blocking toast confirms it.
+    ''' A cashier only sees the two Stock Out tabs.
     ''' </summary>
     Public Class StockInOutControl
         Inherits UserControl
 
-        Private cmbInItem, cmbOutItem, cmbMultiItem, cmbFilterItem, cmbOutReason, cmbMultiReason As ComboBox
-        Private numInQty, numOutQty, numMultiQty As NumericUpDown
-        Private dtInDate, dtOutDate, dtMultiDate, dtFrom, dtTo As DateTimePicker
-        Private txtInSource, txtInNotes, txtOutNotes, txtMultiNotes As TextBox
-        Private lblInHint, lblOutHint, lblMultiHint, lblInPreview, lblOutPreview, lblMultiTotal, lblListTitle As Label
-        Private grid, gridLines As DataGridView
-        Private btnMultiRecord As Button
+        ''' <summary>The controls of one tab. Individual and Multiple tabs share this shape.</summary>
+        Private Class EntryForm
+            Public IsIn As Boolean
+            Public IsMulti As Boolean
+            Public Page As Panel
+            Public CmbItem As ComboBox
+            Public NumQty As NumericUpDown
+            Public DtDate As DateTimePicker
+            ''' <summary>Reason (stock out, required).</summary>
+            Public CmbReason As ComboBox
+            ''' <summary>Source / supplier (stock in, optional).</summary>
+            Public TxtSource As TextBox
+            Public TxtNotes As TextBox
+            Public LblHint As Label
+            Public LblPreview As Label
+            Public GridLines As DataGridView
+            Public LblListTitle As Label
+            Public LblTotal As Label
+            Public BtnReview As Button
+            Public ReadOnly Lines As New List(Of StockOutLine)()
 
-        Private pages() As Panel
-        Private tabBtns() As Button
+            Public ReadOnly Property Verb As String
+                Get
+                    Return If(IsIn, "Stock In", "Stock Out")
+                End Get
+            End Property
+
+            Public ReadOnly Property Detail As String
+                Get
+                    Return If(IsIn, TxtSource.Text.Trim(), CmbReason.Text.Trim())
+                End Get
+            End Property
+        End Class
+
+        Private ReadOnly _allowStockIn As Boolean
+        Private cmbFilterItem As ComboBox
+        Private dtFrom, dtTo As DateTimePicker
+        Private grid As DataGridView
+
+        Private ReadOnly forms As New List(Of EntryForm)()
+        Private ReadOnly tabBtns As New List(Of Button)()
         Private indicator As Panel
+        Private _tab As Integer
 
         Private ReadOnly validator As New InlineValidator()
         Private _items As New Dictionary(Of Integer, Item)()
         Private _onHand As New Dictionary(Of Integer, Integer)()
-        ''' <summary>Pending lines on the Multiple tab, in the order they were added.</summary>
-        Private ReadOnly _lines As New List(Of StockOutLine)()
 
         ''' <summary>Test hook: when set, replaces the review dialog (returns True to confirm).</summary>
-        Friend Shared ReviewOverride As Func(Of StockOutReviewDialog, Boolean)
+        Friend Shared ReviewOverride As Func(Of StockReviewDialog, Boolean)
 
         Private Shared ReadOnly Reasons As Object() = {"Used in order", "Damaged", "Sample", "Adjustment", "Returned to supplier", "Other"}
 
-        Public Sub New()
+        ''' <param name="allowStockIn">False for a cashier: only the Stock Out tabs are shown.</param>
+        Public Sub New(Optional allowStockIn As Boolean = True)
+            _allowStockIn = allowStockIn
             Me.BackColor = Theme.ContentBg
             Me.Padding = New Padding(28, 22, 28, 22)
             Build()
@@ -49,12 +82,12 @@ Namespace Forms
         Private Sub Build()
             Dim root As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 4, .BackColor = Theme.ContentBg}
             root.RowStyles.Add(New RowStyle(SizeType.Absolute, 46))
-            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 318))
+            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 340))
             root.RowStyles.Add(New RowStyle(SizeType.Absolute, 70))
             root.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
             Me.Controls.Add(root)
 
-            root.Controls.Add(New Label With {.Text = "Stock In / Out", .Font = Theme.AppFont(20.0F, FontStyle.Bold),
+            root.Controls.Add(New Label With {.Text = If(_allowStockIn, "Stock In / Out", "Stock Out"), .Font = Theme.AppFont(20.0F, FontStyle.Bold),
                                               .ForeColor = Theme.TextDark, .AutoSize = True}, 0, 0)
 
             ' ---------- Entry card with underline-style tabs ----------
@@ -62,37 +95,49 @@ Namespace Forms
             root.Controls.Add(card, 0, 1)
 
             Dim strip As New Panel With {.Dock = DockStyle.Top, .Height = 50, .BackColor = Theme.CardBg}
-            AddHandler strip.Paint, Sub(s, e)
-                                        Using p As New Pen(Theme.BorderStrong)
-                                            e.Graphics.DrawLine(p, 12, strip.Height - 1, strip.Width - 12, strip.Height - 1)
-                                        End Using
-                                    End Sub
             card.Controls.Add(strip)
-
-            Dim labels = {"Stock In", "Stock Out - Individual", "Stock Out - Multiple"}
-            Dim widths = {118, 206, 200}
-            tabBtns = New Button(2) {}
-            Dim x = 16
-            For i = 0 To 2
-                tabBtns(i) = MakeTab(labels(i), x, widths(i))
-                Dim idx = i
-                AddHandler tabBtns(i).Click, Sub(s, e) SelectTab(idx)
-                strip.Controls.Add(tabBtns(i))
-                x += widths(i) + 6
-            Next
-            indicator = New Panel With {.Height = 3, .BackColor = Theme.Accent}
-            strip.Controls.Add(indicator)
-            indicator.BringToFront()
 
             Dim content As New Panel With {.Dock = DockStyle.Fill, .BackColor = Theme.CardBg}
             card.Controls.Add(content)
             content.BringToFront()
 
-            pages = New Panel() {NewPage(), NewPage(), NewPage()}
-            content.Controls.AddRange(pages)
-            BuildInTab(pages(0))
-            BuildOutTab(pages(1))
-            BuildMultiTab(pages(2))
+            ' In tabs first, then Out tabs - same order, same behaviour in both groups.
+            If _allowStockIn Then
+                forms.Add(NewForm(True, False))
+                forms.Add(NewForm(True, True))
+            End If
+            forms.Add(NewForm(False, False))
+            forms.Add(NewForm(False, True))
+
+            Dim tabFont = Theme.AppFont(11.0F, FontStyle.Bold)
+            Dim x = 16
+            Dim groupGapX = -1
+            For i = 0 To forms.Count - 1
+                Dim f = forms(i)
+                Dim text = f.Verb & If(f.IsMulti, " - Multiple", " - Individual")
+                If i > 0 AndAlso f.IsIn <> forms(i - 1).IsIn Then
+                    groupGapX = x + 6      ' divider between the In and Out groups
+                    x += 14
+                End If
+                Dim w = TextRenderer.MeasureText(text, tabFont).Width + 26
+                Dim b = MakeTab(text, x, w)
+                Dim idx = i
+                AddHandler b.Click, Sub(s, e) SelectTab(idx)
+                strip.Controls.Add(b)
+                tabBtns.Add(b)
+                x += w + 6
+                content.Controls.Add(f.Page)
+                If f.IsMulti Then BuildMultiTab(f) Else BuildSingleTab(f)
+            Next
+            AddHandler strip.Paint, Sub(s, e)
+                                        Using p As New Pen(Theme.BorderStrong)
+                                            e.Graphics.DrawLine(p, 12, strip.Height - 1, strip.Width - 12, strip.Height - 1)
+                                            If groupGapX > 0 Then e.Graphics.DrawLine(p, groupGapX, 16, groupGapX, strip.Height - 14)
+                                        End Using
+                                    End Sub
+            indicator = New Panel With {.Height = 3, .BackColor = Theme.Accent}
+            strip.Controls.Add(indicator)
+            indicator.BringToFront()
 
             ' ---------- Filter card ----------
             root.Controls.Add(BuildFilterBar(), 0, 2)
@@ -121,8 +166,9 @@ Namespace Forms
             SelectTab(0)
         End Sub
 
-        Private Function NewPage() As Panel
-            Return New Panel With {.Dock = DockStyle.Fill, .BackColor = Theme.CardBg}
+        Private Function NewForm(isIn As Boolean, isMulti As Boolean) As EntryForm
+            Return New EntryForm With {.IsIn = isIn, .IsMulti = isMulti,
+                                       .Page = New Panel With {.Dock = DockStyle.Fill, .BackColor = Theme.CardBg}}
         End Function
 
         Private Function MakeTab(text As String, x As Integer, w As Integer) As Button
@@ -135,10 +181,11 @@ Namespace Forms
         End Function
 
         Private Sub SelectTab(idx As Integer)
-            If pages Is Nothing Then Return
+            If forms.Count = 0 Then Return
+            _tab = idx
             validator.ClearAll()
-            For i = 0 To pages.Length - 1
-                pages(i).Visible = (i = idx)
+            For i = 0 To forms.Count - 1
+                forms(i).Page.Visible = (i = idx)
                 tabBtns(i).ForeColor = If(i = idx, Theme.Accent, Theme.TextMuted)
                 tabBtns(i).Font = Theme.AppFont(11.0F, If(i = idx, FontStyle.Bold, FontStyle.Regular))
             Next
@@ -147,320 +194,332 @@ Namespace Forms
             indicator.Top = tabBtns(idx).Parent.Height - 3
         End Sub
 
-        ' ================= Stock In =================
-        Private Sub BuildInTab(p As Panel)
-            cmbInItem = FieldCombo(p, "ITEM", 22, 16, 316)
-            lblInHint = HintLabel(p, cmbInItem)
-            numInQty = FieldNumeric(p, "QUANTITY", 360, 16, 160)
-            dtInDate = FieldDate(p, "DATE", 542, 16)
-            txtInSource = FieldText(p, "SOURCE / SUPPLIER (OPTIONAL)", 22, 86, 316, 200)
-            txtInNotes = FieldText(p, "NOTES (OPTIONAL)", 360, 86, 364, 500)
-            Dim btn As New Button With {.Text = "Record Stock In", .Location = New Point(22, 168), .Width = 210, .Height = 40}
-            UiHelpers.StyleAccentButton(btn)
-            AddHandler btn.Click, AddressOf OnRecordIn
-            p.Controls.Add(btn)
-            lblInPreview = PreviewLabel(p, 250, 178)
-            AddHandler cmbInItem.SelectedIndexChanged, Sub() UpdateInPreview()
-            AddHandler numInQty.ValueChanged, Sub() UpdateInPreview()
-        End Sub
-
-        Private Sub UpdateInPreview()
-            Dim it = SelectedItem(cmbInItem)
-            UpdateItemHint(lblInHint, cmbInItem)
-            If it Is Nothing Then lblInPreview.Text = "" : Return
-            Dim have = OnHandOf(it.ItemId)
-            Dim after = have + CInt(numInQty.Value)
-            Dim st = StockLevels.Classify(after, it.ReorderThreshold)
-            lblInPreview.ForeColor = Theme.TextMuted
-            lblInPreview.Text = String.Format("{0:N0} {2} on hand  ->  {1:N0} {2} after this entry  ({3})", have, after, UnitOf(it), StockLevels.Label(st))
-        End Sub
-
-        Private Sub OnRecordIn(sender As Object, e As EventArgs)
-            validator.ClearAll()
-            Dim it = SelectedItem(cmbInItem)
-            If it Is Nothing Then validator.SetError(cmbInItem, "Select the item you received.")
-            If numInQty.Value <= 0 Then validator.SetError(numInQty, "Enter a quantity of at least 1.")
-            If validator.HasErrors Then
-                validator.FocusFirst()
-                Return
+        ' ================= Individual (one item) =================
+        Private Sub BuildSingleTab(f As EntryForm)
+            Dim p = f.Page
+            f.CmbItem = FieldCombo(p, "ITEM", 22, RowA, 340)
+            f.LblHint = HintLabel(p, f.CmbItem)
+            f.NumQty = FieldNumeric(p, "QUANTITY", 384, RowA, 150)
+            f.DtDate = FieldDate(p, "DATE", 556, RowA, 180)
+            If f.IsIn Then
+                f.TxtSource = FieldText(p, "SOURCE / SUPPLIER (OPTIONAL)", 22, RowB, 340, 200, "e.g. Supplier name or delivery #", FieldBox.GlyphTruck)
+            Else
+                f.CmbReason = FieldReason(p, 22, RowB, 340)
             End If
-
-            Dim qty = CInt(numInQty.Value)
-            TransactionRepository.Insert(New StockTransaction With {
-                .ItemId = it.ItemId, .Type = "In", .Quantity = qty, .TransactionDate = Stamp(dtInDate.Value),
-                .Source = txtInSource.Text.Trim(), .Notes = txtInNotes.Text.Trim()})
-            RefreshStock()
-            Toast.Notify(Me, ModalKind.Success, "Stock in recorded",
-                         String.Format("{0:N0} {1} of {2} added. New balance: {3:N0} {1}.", qty, UnitOf(it), it.Name, OnHandOf(it.ItemId)))
-            txtInSource.Clear() : txtInNotes.Clear() : numInQty.Value = 1
-            UpdateInPreview()
-            LoadHistory()
+            f.TxtNotes = FieldText(p, "NOTES (OPTIONAL)", 384, RowB, 352, 500, "Anything worth remembering", FieldBox.GlyphNote)
+            f.BtnReview = New Button With {.Text = "Review " & f.Verb, .Location = New Point(22, RowC), .Width = 220}
+            UiHelpers.StyleAccentButton(f.BtnReview)
+            f.BtnReview.Height = 42
+            AddHandler f.BtnReview.Click, Sub() OnReviewSingle(f)
+            p.Controls.Add(f.BtnReview)
+            p.Controls.Add(ShortcutNote("Ctrl+Enter to review", 22, RowC + 50))
+            f.LblPreview = PreviewLabel(p, 262, RowC + 11)
+            AddHandler f.CmbItem.SelectedIndexChanged, Sub() UpdatePreview(f)
+            AddHandler f.CmbItem.TextChanged, Sub() UpdatePreview(f)
+            AddHandler f.NumQty.ValueChanged, Sub() UpdatePreview(f)
         End Sub
 
-        ' ================= Stock Out - Individual =================
-        Private Sub BuildOutTab(p As Panel)
-            cmbOutItem = FieldCombo(p, "ITEM", 22, 16, 316)
-            lblOutHint = HintLabel(p, cmbOutItem)
-            numOutQty = FieldNumeric(p, "QUANTITY", 360, 16, 160)
-            dtOutDate = FieldDate(p, "DATE", 542, 16)
-            cmbOutReason = FieldReason(p, 22, 86, 316)
-            txtOutNotes = FieldText(p, "NOTES (OPTIONAL)", 360, 86, 364, 500)
-            Dim btn As New Button With {.Text = "Review Stock Out", .Location = New Point(22, 168), .Width = 210, .Height = 40}
-            UiHelpers.StyleAccentButton(btn)
-            AddHandler btn.Click, AddressOf OnRecordOut
-            p.Controls.Add(btn)
-            lblOutPreview = PreviewLabel(p, 250, 178)
-            AddHandler cmbOutItem.SelectedIndexChanged, Sub() UpdateOutPreview()
-            AddHandler numOutQty.ValueChanged, Sub() UpdateOutPreview()
-        End Sub
-
-        Private Sub UpdateOutPreview()
-            Dim it = SelectedItem(cmbOutItem)
-            UpdateItemHint(lblOutHint, cmbOutItem)
-            If it Is Nothing Then lblOutPreview.Text = "" : Return
+        ''' <summary>"12 pcs on hand -> 7 pcs after" line beside the review button.</summary>
+        Private Sub UpdatePreview(f As EntryForm)
+            UpdateItemHint(f.LblHint, f.CmbItem)
+            If f.LblPreview Is Nothing Then Return
+            Dim it = SelectedItem(f.CmbItem)
+            If it Is Nothing Then f.LblPreview.Text = "" : Return
             Dim have = OnHandOf(it.ItemId)
-            Dim qty = CInt(numOutQty.Value)
-            If have <= 0 Then
-                lblOutPreview.ForeColor = Theme.DangerRed
-                lblOutPreview.Text = "This item is out of stock - record a stock in first."
+            Dim qty = CInt(f.NumQty.Value)
+            If f.IsIn Then
+                Dim st = StockLevels.Classify(have + qty, it.ReorderThreshold)
+                f.LblPreview.ForeColor = Theme.TextMuted
+                f.LblPreview.Text = String.Format("{0:N0} {2} on hand  ->  {1:N0} {2} after  ({3})", have, have + qty, UnitOf(it), StockLevels.Label(st))
+            ElseIf have <= 0 Then
+                f.LblPreview.ForeColor = Theme.DangerRed
+                f.LblPreview.Text = "This item is out of stock - record a stock in first."
             ElseIf qty > have Then
-                lblOutPreview.ForeColor = Theme.DangerRed
-                lblOutPreview.Text = String.Format("Only {0:N0} {1} available - reduce the quantity.", have, UnitOf(it))
+                f.LblPreview.ForeColor = Theme.DangerRed
+                f.LblPreview.Text = String.Format("Only {0:N0} {1} available - reduce the quantity.", have, UnitOf(it))
             Else
                 Dim st = StockLevels.Classify(have - qty, it.ReorderThreshold)
-                lblOutPreview.ForeColor = If(StockLevels.NeedsReorder(st), Theme.LowStockText, Theme.TextMuted)
-                lblOutPreview.Text = String.Format("{0:N0} {2} on hand  ->  {1:N0} {2} after  ({3})", have, have - qty, UnitOf(it), StockLevels.Label(st))
+                f.LblPreview.ForeColor = If(StockLevels.NeedsReorder(st), Theme.LowStockText, Theme.TextMuted)
+                f.LblPreview.Text = String.Format("{0:N0} {2} on hand  ->  {1:N0} {2} after  ({3})", have, have - qty, UnitOf(it), StockLevels.Label(st))
             End If
         End Sub
 
-        Private Sub OnRecordOut(sender As Object, e As EventArgs)
+        Private Sub OnReviewSingle(f As EntryForm)
             validator.ClearAll()
             RefreshStock()   ' validate against the latest figures, not the ones loaded with the screen
-            Dim it = SelectedItem(cmbOutItem)
-            Dim qty = CInt(numOutQty.Value)
+            Dim it = SelectedItem(f.CmbItem)
+            Dim qty = CInt(f.NumQty.Value)
             If it Is Nothing Then
-                validator.SetError(cmbOutItem, "Select the item to take out.")
-            ElseIf OnHandOf(it.ItemId) <= 0 Then
-                validator.SetError(cmbOutItem, "This item is out of stock.")
-            ElseIf qty > OnHandOf(it.ItemId) Then
-                validator.SetError(numOutQty, String.Format("Only {0:N0} available.", OnHandOf(it.ItemId)))
+                validator.SetError(f.CmbItem, If(f.IsIn, "Select the item you received.", "Select the item to take out."))
+            ElseIf Not f.IsIn AndAlso OnHandOf(it.ItemId) <= 0 Then
+                validator.SetError(f.CmbItem, "This item is out of stock.")
+            ElseIf Not f.IsIn AndAlso qty > OnHandOf(it.ItemId) Then
+                validator.SetError(f.NumQty, String.Format("Only {0:N0} available.", OnHandOf(it.ItemId)))
             End If
-            If qty <= 0 Then validator.SetError(numOutQty, "Enter a quantity of at least 1.")
-            If cmbOutReason.Text.Trim() = "" Then validator.SetError(cmbOutReason, "Choose or type a reason.")
+            If qty <= 0 Then validator.SetError(f.NumQty, "Enter a quantity of at least 1.")
+            If Not f.IsIn AndAlso f.Detail = "" Then validator.SetError(f.CmbReason, "Choose or type a reason.")
             If validator.HasErrors Then
                 validator.FocusFirst()
-                UpdateOutPreview()
+                UpdatePreview(f)
                 Return
             End If
 
             Dim lines = New List(Of StockOutLine) From {New StockOutLine With {.ItemId = it.ItemId, .Quantity = qty}}
-            If CommitStockOut(lines, dtOutDate.Value, cmbOutReason.Text.Trim(), txtOutNotes.Text.Trim()) Then
-                txtOutNotes.Clear() : numOutQty.Value = 1
-                UpdateOutPreview()
+            If Commit(f, lines) Then
+                f.TxtNotes.Clear() : f.NumQty.Value = 1
+                If f.IsIn Then f.TxtSource.Clear()
+                UpdatePreview(f)
+                ' Ready for the next entry straight away.
+                f.CmbItem.Focus()
             End If
         End Sub
 
-        ' ================= Stock Out - Multiple =================
-        Private Sub BuildMultiTab(p As Panel)
-            cmbMultiItem = FieldCombo(p, "ITEM", 22, 16, 250)
-            lblMultiHint = HintLabel(p, cmbMultiItem)
-            numMultiQty = FieldNumeric(p, "QUANTITY", 286, 16, 84)
-            Dim btnAdd As New Button With {.Text = "+ Add", .Location = New Point(382, 37), .Size = New Size(76, 32)}
+        ' ================= Multiple (many items in one go) =================
+        Private Sub BuildMultiTab(f As EntryForm)
+            Dim p = f.Page
+            f.CmbItem = FieldCombo(p, "ITEM", 22, RowA, 272)
+            f.LblHint = HintLabel(p, f.CmbItem)
+            f.NumQty = FieldNumeric(p, "QUANTITY", 308, RowA, 100)
+            Dim btnAdd As New Button With {.Text = "+  Add", .Location = New Point(420, RowA + 22), .Size = New Size(80, 40)}
             UiHelpers.StyleNavyButton(btnAdd)
-            btnAdd.Height = 32
-            AddHandler btnAdd.Click, AddressOf OnAddLine
+            btnAdd.Height = 40
+            AddHandler btnAdd.Click, Sub() OnAddLine(f)
             p.Controls.Add(btnAdd)
+            ' Enter in the item or quantity field adds the line - no mouse needed.
+            Dim addOnEnter As KeyEventHandler = Sub(s, e)
+                                                     If e.KeyCode = Keys.Enter AndAlso e.Modifiers = Keys.None AndAlso Not f.CmbItem.DroppedDown Then
+                                                         e.SuppressKeyPress = True
+                                                         OnAddLine(f)
+                                                     End If
+                                                 End Sub
+            AddHandler f.NumQty.KeyDown, addOnEnter
+            AddHandler f.CmbItem.KeyDown, addOnEnter
 
-            dtMultiDate = FieldDate(p, "DATE", 22, 86)
-            dtMultiDate.Width = 140
-            cmbMultiReason = FieldReason(p, 176, 86, 282)
-            txtMultiNotes = FieldText(p, "NOTES (OPTIONAL)", 22, 156, 436, 500)
-            p.Controls.Add(New Label With {.Text = "Add each item with its quantity, then review and record them all at once.",
-                                           .Font = Theme.AppFont(9.0F), .ForeColor = Theme.TextMuted, .AutoSize = True,
-                                           .Location = New Point(22, 226), .BackColor = Color.Transparent})
-            AddHandler cmbMultiItem.SelectedIndexChanged, Sub() UpdateItemHint(lblMultiHint, cmbMultiItem)
+            f.DtDate = FieldDate(p, "DATE", 22, RowB, 164)
+            If f.IsIn Then
+                f.TxtSource = FieldText(p, "SOURCE / SUPPLIER (OPTIONAL)", 200, RowB, 300, 200, "Supplier or delivery #", FieldBox.GlyphTruck)
+            Else
+                f.CmbReason = FieldReason(p, 200, RowB, 300)
+            End If
+            f.TxtNotes = FieldText(p, "NOTES (OPTIONAL)", 22, RowC - 6, 478, 500, "Anything worth remembering", FieldBox.GlyphNote)
+            p.Controls.Add(ShortcutNote("Enter adds the line  ·  Ctrl+Enter reviews the list", 22, RowC + 60))
+            AddHandler f.CmbItem.SelectedIndexChanged, Sub() UpdateItemHint(f.LblHint, f.CmbItem)
+            AddHandler f.CmbItem.TextChanged, Sub() UpdateItemHint(f.LblHint, f.CmbItem)
 
             ' ---- right side: the pending list ----
-            Const ListX As Integer = 486
-            lblListTitle = New Label With {.Text = "ITEMS TO STOCK OUT (0)", .AutoSize = True, .ForeColor = Theme.TextMuted,
-                                           .Font = Theme.AppFont(8.5F, FontStyle.Bold), .Location = New Point(ListX, 16), .BackColor = Color.Transparent}
-            p.Controls.Add(lblListTitle)
+            Const ListX As Integer = 528
+            f.LblListTitle = New Label With {.AutoSize = True, .ForeColor = Theme.TextMuted,
+                                             .Font = Theme.AppFont(8.5F, FontStyle.Bold), .Location = New Point(ListX, RowA), .BackColor = Color.Transparent}
+            p.Controls.Add(f.LblListTitle)
 
-            gridLines = New DataGridView With {.Location = New Point(ListX, 38), .Size = New Size(Math.Max(200, p.Width - ListX - 18), 170),
-                                               .Anchor = AnchorStyles.Top Or AnchorStyles.Left Or AnchorStyles.Right}
-            UiHelpers.StyleGrid(gridLines)
-            gridLines.ColumnHeadersHeight = 34
-            gridLines.RowTemplate.Height = 32
-            gridLines.ColumnHeadersDefaultCellStyle.Font = Theme.AppFont(9.5F, FontStyle.Bold)
-            gridLines.DefaultCellStyle.Font = Theme.AppFont(10.0F)
-            gridLines.Columns.Add("Item", "Item")
-            gridLines.Columns.Add("OnHand", "On Hand")
-            gridLines.Columns.Add("Qty", "Qty")
-            gridLines.Columns.Add("After", "After")
-            Dim rm As New DataGridViewButtonColumn With {.Name = "Remove", .HeaderText = "", .Text = "Remove",
-                                                         .UseColumnTextForButtonValue = True, .FlatStyle = FlatStyle.Flat}
-            rm.DefaultCellStyle.ForeColor = Theme.DangerRed
-            rm.DefaultCellStyle.SelectionForeColor = Theme.DangerRed
-            gridLines.Columns.Add(rm)
-            UiHelpers.SetMinColumnWidths(gridLines, 120, 88, 56, 64, 76)
-            UiHelpers.SetFillWeights(gridLines, 42, 16, 12, 13, 17)
-            UiHelpers.AlignRight(gridLines, "OnHand", "Qty", "After")
-            For Each c As DataGridViewColumn In gridLines.Columns
+            Dim gl As New DataGridView With {.Location = New Point(ListX, RowA + 22), .Size = New Size(Math.Max(200, p.Width - ListX - 18), 182),
+                                             .Anchor = AnchorStyles.Top Or AnchorStyles.Left Or AnchorStyles.Right}
+            f.GridLines = gl
+            UiHelpers.StyleGrid(gl)
+            gl.ColumnHeadersHeight = 34
+            gl.RowTemplate.Height = 34
+            gl.BorderStyle = BorderStyle.FixedSingle
+            gl.ColumnHeadersDefaultCellStyle.Font = Theme.AppFont(9.5F, FontStyle.Bold)
+            gl.DefaultCellStyle.Font = Theme.AppFont(10.0F)
+            gl.Columns.Add("Item", "Item")
+            gl.Columns.Add("OnHand", "On Hand")
+            gl.Columns.Add("Qty", If(f.IsIn, "Add", "Qty"))
+            gl.Columns.Add("After", "After")
+            UiHelpers.SetMinColumnWidths(gl, 120, 88, 56, 64)
+            UiHelpers.SetFillWeights(gl, 46, 18, 16, 20)
+            UiHelpers.AlignRight(gl, "OnHand", "Qty", "After")
+            For Each c As DataGridViewColumn In gl.Columns
                 c.SortMode = DataGridViewColumnSortMode.NotSortable
             Next
-            AddHandler gridLines.CellContentClick, Sub(s, e)
-                                                       If e.RowIndex >= 0 AndAlso gridLines.Columns(e.ColumnIndex).Name = "Remove" Then
-                                                           _lines.RemoveAt(e.RowIndex)
-                                                           RefreshLines()
-                                                       End If
-                                                   End Sub
-            UiHelpers.ShowEmptyMessage(gridLines, "No items yet - pick an item and quantity, then click + Add.")
-            p.Controls.Add(gridLines)
-            AddHandler p.Resize, Sub() gridLines.Width = Math.Max(200, p.Width - ListX - 18)
+            ' Same icon style as the Supplies screen's row actions.
+            UiHelpers.AddIconColumn(gl, "Remove", "", New UiHelpers.GridIcon With {
+                .Glyph = UiHelpers.IconCancel, .Fallback = "X", .Color = Theme.DangerRed, .Tooltip = "Remove from the list",
+                .OnClick = Sub(row)
+                               If row >= 0 AndAlso row < f.Lines.Count Then
+                                   f.Lines.RemoveAt(row)
+                                   RefreshLines(f)
+                               End If
+                           End Sub})
+            p.Controls.Add(gl)
+            AddHandler p.Resize, Sub() gl.Width = Math.Max(200, p.Width - ListX - 18)
 
-            lblMultiTotal = New Label With {.AutoSize = True, .ForeColor = Theme.TextDark, .Font = Theme.AppFont(10.0F, FontStyle.Bold),
-                                            .Location = New Point(ListX, 224), .BackColor = Color.Transparent}
-            p.Controls.Add(lblMultiTotal)
+            f.LblTotal = New Label With {.AutoSize = True, .ForeColor = Theme.TextDark, .Font = Theme.AppFont(10.0F, FontStyle.Bold),
+                                         .Location = New Point(ListX, RowA + 222), .BackColor = Color.Transparent}
+            p.Controls.Add(f.LblTotal)
 
-            btnMultiRecord = New Button With {.Text = "Review Stock Out", .Size = New Size(180, 38),
-                                              .Anchor = AnchorStyles.Top Or AnchorStyles.Right}
-            UiHelpers.StyleAccentButton(btnMultiRecord)
-            AddHandler btnMultiRecord.Click, AddressOf OnRecordMultiple
-            Dim btnClear As New Button With {.Text = "Clear List", .Size = New Size(104, 38), .Anchor = AnchorStyles.Top Or AnchorStyles.Right}
+            f.BtnReview = New Button With {.Size = New Size(190, 40), .Anchor = AnchorStyles.Top Or AnchorStyles.Right}
+            UiHelpers.StyleAccentButton(f.BtnReview)
+            f.BtnReview.Height = 40
+            AddHandler f.BtnReview.Click, Sub() OnReviewMultiple(f)
+            Dim btnClear As New Button With {.Text = "Clear List", .Size = New Size(110, 40), .Anchor = AnchorStyles.Top Or AnchorStyles.Right}
             UiHelpers.StyleSecondaryButton(btnClear)
+            btnClear.Height = 40
             AddHandler btnClear.Click, Sub()
-                                           If _lines.Count = 0 Then Return
-                                           _lines.Clear()
-                                           RefreshLines()
+                                           If f.Lines.Count = 0 Then Return
+                                           f.Lines.Clear()
+                                           RefreshLines(f)
                                        End Sub
-            p.Controls.Add(btnMultiRecord)
+            p.Controls.Add(f.BtnReview)
             p.Controls.Add(btnClear)
             Dim placeButtons As Action = Sub()
-                                             btnMultiRecord.Location = New Point(p.Width - 18 - btnMultiRecord.Width, 216)
-                                             btnClear.Location = New Point(btnMultiRecord.Left - 10 - btnClear.Width, 216)
+                                             f.BtnReview.Location = New Point(p.Width - 18 - f.BtnReview.Width, RowA + 214)
+                                             btnClear.Location = New Point(f.BtnReview.Left - 10 - btnClear.Width, RowA + 214)
                                          End Sub
             AddHandler p.Resize, Sub() placeButtons()
             placeButtons()
-            RefreshLines()
+            RefreshLines(f)
         End Sub
 
-        Private Function QtyInList(itemId As Integer) As Integer
-            Return _lines.Where(Function(l) l.ItemId = itemId).Sum(Function(l) l.Quantity)
-        End Function
-
-        Private Sub OnAddLine(sender As Object, e As EventArgs)
+        Private Sub OnAddLine(f As EntryForm)
             validator.ClearAll()
             RefreshStock()
-            Dim it = SelectedItem(cmbMultiItem)
-            Dim qty = CInt(numMultiQty.Value)
+            Dim it = SelectedItem(f.CmbItem)
+            Dim qty = CInt(f.NumQty.Value)
             If it Is Nothing Then
-                validator.SetError(cmbMultiItem, "Select an item to add.")
-            ElseIf OnHandOf(it.ItemId) <= 0 Then
-                validator.SetError(cmbMultiItem, "This item is out of stock.")
+                validator.SetError(f.CmbItem, "Select an item to add.")
             ElseIf qty <= 0 Then
-                validator.SetError(numMultiQty, "At least 1.")
-            Else
-                Dim already = QtyInList(it.ItemId)
-                Dim left = OnHandOf(it.ItemId) - already
-                If qty > left Then
-                    validator.SetError(numMultiQty, If(already > 0,
-                        String.Format("Only {0:N0} more ({1:N0} already listed).", Math.Max(0, left), already),
-                        String.Format("Only {0:N0} available.", left)))
+                validator.SetError(f.NumQty, "At least 1.")
+            ElseIf Not f.IsIn Then
+                If OnHandOf(it.ItemId) <= 0 Then
+                    validator.SetError(f.CmbItem, "This item is out of stock.")
+                Else
+                    Dim already = f.Lines.Where(Function(l) l.ItemId = it.ItemId).Sum(Function(l) l.Quantity)
+                    Dim left = OnHandOf(it.ItemId) - already
+                    If qty > left Then
+                        validator.SetError(f.NumQty, If(already > 0,
+                            String.Format("Only {0:N0} more ({1:N0} already listed).", Math.Max(0, left), already),
+                            String.Format("Only {0:N0} available.", left)))
+                    End If
                 End If
             End If
             If validator.HasErrors Then validator.FocusFirst() : Return
 
             ' Adding the same item again tops up its existing line instead of duplicating it.
-            Dim existing = _lines.FirstOrDefault(Function(l) l.ItemId = it.ItemId)
+            Dim existing = f.Lines.FirstOrDefault(Function(l) l.ItemId = it.ItemId)
             If existing IsNot Nothing Then
                 existing.Quantity += qty
             Else
-                _lines.Add(New StockOutLine With {.ItemId = it.ItemId, .Quantity = qty})
+                f.Lines.Add(New StockOutLine With {.ItemId = it.ItemId, .Quantity = qty})
             End If
-            numMultiQty.Value = 1
-            RefreshLines()
-            cmbMultiItem.Focus()
+            f.NumQty.Value = 1
+            RefreshLines(f)
+            f.CmbItem.Focus()
         End Sub
 
-        Private Sub RefreshLines()
-            gridLines.Rows.Clear()
-            For Each l In _lines
+        Private Sub RefreshLines(f As EntryForm)
+            Dim gl = f.GridLines
+            gl.Rows.Clear()
+            Dim sign = If(f.IsIn, 1, -1)
+            For Each l In f.Lines
                 Dim it = _items(l.ItemId)
                 Dim have = OnHandOf(l.ItemId)
-                Dim idx = gridLines.Rows.Add(it.Name, have, l.Quantity, have - l.Quantity)
-                Dim st = StockLevels.Classify(have - l.Quantity, it.ReorderThreshold)
-                Dim cell = gridLines.Rows(idx).Cells("After")
-                If l.Quantity > have Then
+                Dim after = have + sign * l.Quantity
+                Dim idx = gl.Rows.Add(it.Name, have, l.Quantity, after)
+                Dim st = StockLevels.Classify(after, it.ReorderThreshold)
+                Dim cell = gl.Rows(idx).Cells("After")
+                If Not f.IsIn AndAlso l.Quantity > have Then
                     cell.Style.ForeColor = Theme.DangerRed
                     cell.ToolTipText = "More than is on hand"
-                ElseIf StockLevels.NeedsReorder(st) Then
+                ElseIf Not f.IsIn AndAlso StockLevels.NeedsReorder(st) Then
                     cell.Style.ForeColor = Theme.LowStockText
                     cell.ToolTipText = StockLevels.Label(st) & " after this stock out"
+                ElseIf f.IsIn Then
+                    cell.Style.ForeColor = Theme.OkGreen
+                    cell.ToolTipText = StockLevels.Label(st) & " after this stock in"
                 End If
                 cell.Style.Font = Theme.AppFont(10.0F, FontStyle.Bold)
             Next
-            Dim units = _lines.Sum(Function(l) l.Quantity)
-            lblListTitle.Text = String.Format("ITEMS TO STOCK OUT ({0})", _lines.Count)
-            lblMultiTotal.Text = If(_lines.Count = 0, "", String.Format("{0} item(s), {1:N0} unit(s) in total", _lines.Count, units))
-            btnMultiRecord.Text = If(_lines.Count = 0, "Review Stock Out", String.Format("Review Stock Out ({0})", _lines.Count))
-            UiHelpers.ShowEmptyMessage(gridLines, "No items yet - pick an item and quantity, then click + Add.")
+            Dim units = f.Lines.Sum(Function(l) l.Quantity)
+            f.LblListTitle.Text = String.Format("ITEMS TO {0} ({1})", f.Verb.ToUpperInvariant(), f.Lines.Count)
+            f.LblTotal.Text = If(f.Lines.Count = 0, "", String.Format("{0} item(s), {1:N0} unit(s) in total", f.Lines.Count, units))
+            f.BtnReview.Text = If(f.Lines.Count = 0, "Review " & f.Verb, String.Format("Review {0} ({1})", f.Verb, f.Lines.Count))
+            UiHelpers.ShowEmptyMessage(gl, "No items yet - pick an item and quantity, then click + Add.")
         End Sub
 
-        Private Sub OnRecordMultiple(sender As Object, e As EventArgs)
+        Private Sub OnReviewMultiple(f As EntryForm)
             validator.ClearAll()
             RefreshStock()
-            RefreshLines()
-            If _lines.Count = 0 Then
-                validator.SetError(cmbMultiItem, "Add at least one item to the list.")
-            End If
-            If cmbMultiReason.Text.Trim() = "" Then validator.SetError(cmbMultiReason, "Choose or type a reason.")
-            Dim over = _lines.Where(Function(l) l.Quantity > OnHandOf(l.ItemId)).ToList()
-            If over.Count > 0 Then
-                Toast.Notify(Me, ModalKind.Warning, "Stock changed",
-                             String.Join(vbCrLf, over.Select(Function(l) String.Format("{0}: only {1:N0} on hand now.", _items(l.ItemId).Name, Math.Max(0, OnHandOf(l.ItemId))))) &
-                             vbCrLf & "Remove or re-add those lines.")
-                Return
+            RefreshLines(f)
+            If f.Lines.Count = 0 Then validator.SetError(f.CmbItem, "Add at least one item to the list.")
+            If Not f.IsIn AndAlso f.Detail = "" Then validator.SetError(f.CmbReason, "Choose or type a reason.")
+            If Not f.IsIn Then
+                Dim over = f.Lines.Where(Function(l) l.Quantity > OnHandOf(l.ItemId)).ToList()
+                If over.Count > 0 Then
+                    Toast.Notify(Me, ModalKind.Warning, "Stock changed",
+                                 String.Join(vbCrLf, over.Select(Function(l) String.Format("{0}: only {1:N0} on hand now.", _items(l.ItemId).Name, Math.Max(0, OnHandOf(l.ItemId))))) &
+                                 vbCrLf & "Remove or re-add those lines.")
+                    Return
+                End If
             End If
             If validator.HasErrors Then validator.FocusFirst() : Return
 
-            If CommitStockOut(_lines.ToList(), dtMultiDate.Value, cmbMultiReason.Text.Trim(), txtMultiNotes.Text.Trim()) Then
-                _lines.Clear()
-                txtMultiNotes.Clear()
-                RefreshLines()
+            If Commit(f, f.Lines.ToList()) Then
+                f.Lines.Clear()
+                f.TxtNotes.Clear()
+                If f.IsIn Then f.TxtSource.Clear()
+                RefreshLines(f)
             End If
         End Sub
 
-        ''' <summary>Shows the review dialog, then saves. Returns True when the stock out was recorded.</summary>
-        Private Function CommitStockOut(lines As List(Of StockOutLine), picked As DateTime, reason As String, notes As String) As Boolean
+        ' ================= review + save (shared by all four tabs) =================
+        ''' <summary>Shows the review dialog, then saves. Returns True when the entry was recorded.</summary>
+        Private Function Commit(f As EntryForm, lines As List(Of StockOutLine)) As Boolean
+            Dim sign = If(f.IsIn, 1, -1)
             Dim review = lines.Select(Function(l)
                                           Dim it = _items(l.ItemId)
-                                          Return New StockOutReviewDialog.ReviewLine With {
+                                          Return New StockReviewDialog.ReviewLine With {
                                               .ItemName = it.Name, .Unit = UnitOf(it), .OnHand = OnHandOf(l.ItemId), .Quantity = l.Quantity,
-                                              .After = StockLevels.Classify(OnHandOf(l.ItemId) - l.Quantity, it.ReorderThreshold)}
+                                              .After = StockLevels.Classify(OnHandOf(l.ItemId) + sign * l.Quantity, it.ReorderThreshold)}
                                       End Function).ToList()
-            Using dlg As New StockOutReviewDialog(review, picked, reason, notes)
+            Dim picked = f.DtDate.Value
+            Dim detail = f.Detail
+            Dim notes = f.TxtNotes.Text.Trim()
+            Using dlg As New StockReviewDialog(review, picked, detail, notes, f.IsIn)
                 Dim ok = If(ReviewOverride IsNot Nothing, ReviewOverride(dlg), dlg.ShowDialog(Me.FindForm()) = DialogResult.OK)
                 If Not ok Then Return False
             End Using
 
-            Try
-                InventoryService.RecordStockOut(lines, Stamp(picked), reason, notes)
-            Catch ex As InsufficientStockException
-                RefreshStock()
-                If _lines.Count > 0 Then RefreshLines()
-                Toast.Notify(Me, ModalKind.Problem, "Nothing was recorded", ex.Message & vbCrLf & "Stock changed since you reviewed it.", 7000)
-                Return False
-            End Try
+            If f.IsIn Then
+                InventoryService.RecordStockIn(lines, Stamp(picked), detail, notes)
+            Else
+                Try
+                    InventoryService.RecordStockOut(lines, Stamp(picked), detail, notes)
+                Catch ex As InsufficientStockException
+                    RefreshStock()
+                    If f.IsMulti Then RefreshLines(f)
+                    Toast.Notify(Me, ModalKind.Problem, "Nothing was recorded", ex.Message & vbCrLf & "Stock changed since you reviewed it.", 7000)
+                    Return False
+                End Try
+            End If
 
             RefreshStock()
+            RefreshAllHints()
             Dim units = lines.Sum(Function(l) l.Quantity)
-            Dim warn = review.Where(Function(r) StockLevels.NeedsReorder(r.After)).Count()
-            Toast.Notify(Me, ModalKind.Success, "Stock out recorded",
-                         String.Format("{0} item(s), {1:N0} unit(s) taken out ({2}).", lines.Count, units, reason) &
-                         If(warn > 0, String.Format("{0}{1} item(s) now need reordering.", vbCrLf, warn), ""))
+            If f.IsIn Then
+                Toast.Notify(Me, ModalKind.Success, "Stock in recorded",
+                             String.Format("{0} item(s), {1:N0} unit(s) added{2}.", lines.Count, units,
+                                           If(detail = "", "", " from " & detail)))
+            Else
+                Dim warn = review.Where(Function(r) StockLevels.NeedsReorder(r.After)).Count()
+                Toast.Notify(Me, ModalKind.Success, "Stock out recorded",
+                             String.Format("{0} item(s), {1:N0} unit(s) taken out ({2}).", lines.Count, units, detail) &
+                             If(warn > 0, String.Format("{0}{1} item(s) now need reordering.", vbCrLf, warn), ""))
+            End If
             LoadHistory()
             Return True
         End Function
+
+        ''' <summary>Stock changed: every tab's on-hand hint and pending list must show the new figures.</summary>
+        Private Sub RefreshAllHints()
+            For Each f In forms
+                If f.IsMulti Then
+                    UpdateItemHint(f.LblHint, f.CmbItem)
+                    RefreshLines(f)
+                Else
+                    UpdatePreview(f)
+                End If
+            Next
+        End Sub
 
         ' ================= History filter =================
         Private Function BuildFilterBar() As Control
@@ -472,11 +531,11 @@ Namespace Forms
             ' History | From | dtFrom | To | dtTo | Item | combo | spacer | Apply | Reset
             row.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))         ' History
             row.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))         ' From
-            row.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 118))    ' dtFrom
+            row.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 150))    ' dtFrom
             row.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))         ' To
-            row.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 118))    ' dtTo
+            row.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 150))    ' dtTo
             row.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))         ' Item
-            row.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 200))    ' combo (owns full width incl. arrow)
+            row.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 232))    ' combo (owns full width incl. arrow)
             row.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))     ' spacer -> pushes buttons right
             row.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))         ' Apply
             row.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))         ' Reset
@@ -487,23 +546,22 @@ Namespace Forms
                                       .Margin = New Padding(0, 0, 22, 0), .BackColor = Color.Transparent}
             Dim lblFrom As New Label With {.Text = "From", .ForeColor = Theme.TextMuted, .AutoSize = True,
                                    .Anchor = AnchorStyles.Left, .Margin = New Padding(0, 0, 8, 0), .BackColor = Color.Transparent}
-            dtFrom = New DateTimePicker With {.Format = DateTimePickerFormat.Short, .Width = 112,
+            dtFrom = New DateTimePicker With {.Format = DateTimePickerFormat.Short, .Width = 132, .Font = Theme.AppFont(10.0F),
                                       .Anchor = AnchorStyles.Left, .Margin = New Padding(0, 0, 18, 0),
                                       .Value = DateTime.Now.AddMonths(-1)}
             Dim lblTo As New Label With {.Text = "To", .ForeColor = Theme.TextMuted, .AutoSize = True,
                                  .Anchor = AnchorStyles.Left, .Margin = New Padding(0, 0, 8, 0), .BackColor = Color.Transparent}
-            dtTo = New DateTimePicker With {.Format = DateTimePickerFormat.Short, .Width = 112,
+            dtTo = New DateTimePicker With {.Format = DateTimePickerFormat.Short, .Width = 132, .Font = Theme.AppFont(10.0F),
                                     .Anchor = AnchorStyles.Left, .Margin = New Padding(0, 0, 18, 0), .Value = DateTime.Now}
             Dim lblItem As New Label With {.Text = "Item", .ForeColor = Theme.TextMuted, .AutoSize = True,
                                    .Anchor = AnchorStyles.Left, .Margin = New Padding(0, 0, 8, 0), .BackColor = Color.Transparent}
-            cmbFilterItem = New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 200,
+            cmbFilterItem = New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 224,
                                        .Anchor = AnchorStyles.Left, .Margin = New Padding(0), .Font = Theme.AppFont(10.0F),
-                                       .DrawMode = DrawMode.OwnerDrawFixed, .ItemHeight = 20}
-            AddHandler cmbFilterItem.DrawItem, AddressOf DrawFilterItem
+                                       .MaxDropDownItems = 14}
 
             Dim btnApply As New Button With {.Text = "Apply", .Anchor = AnchorStyles.Right, .Margin = New Padding(0, 0, 14, 0)}
             UiHelpers.StyleAccentButton(btnApply)
-            btnApply.Size = New Size(92, 34)
+            btnApply.Size = New Size(92, 40)
             AddHandler btnApply.Click, Sub(s, e)
                                            If dtFrom.Value.Date > dtTo.Value.Date Then
                                                Toast.Notify(Me, ModalKind.Warning, "Check the dates", "The From date is after the To date.")
@@ -514,7 +572,7 @@ Namespace Forms
 
             Dim btnReset As New Button With {.Text = "Reset", .Anchor = AnchorStyles.Right, .Margin = New Padding(0)}
             UiHelpers.StyleSecondaryButton(btnReset)
-            btnReset.Size = New Size(84, 34)
+            btnReset.Size = New Size(84, 40)
             AddHandler btnReset.Click, Sub(s, e)
                                            dtFrom.Value = DateTime.Now.AddMonths(-1)
                                            dtTo.Value = DateTime.Now
@@ -532,42 +590,44 @@ Namespace Forms
             ' column 7 (spacer) intentionally empty
             row.Controls.Add(btnApply, 8, 0)
             row.Controls.Add(btnReset, 9, 0)
+            FieldBox.Wrap(dtFrom, FieldBox.GlyphCalendar)
+            FieldBox.Wrap(dtTo, FieldBox.GlyphCalendar)
+            FieldBox.Wrap(cmbFilterItem, FieldBox.GlyphBox)
 
             Return card
         End Function
 
-        Private Sub DrawFilterItem(sender As Object, e As DrawItemEventArgs)
-            Dim cmb = DirectCast(sender, ComboBox)
-            Dim inList = (e.State And DrawItemState.ComboBoxEdit) <> DrawItemState.ComboBoxEdit
-            Dim selected = inList AndAlso (e.State And DrawItemState.Selected) = DrawItemState.Selected
-
-            Using b As New SolidBrush(If(selected, Theme.Highlight, Theme.CardBg))
-                e.Graphics.FillRectangle(b, e.Bounds)
-            End Using
-            If e.Index >= 0 Then
-                Dim text = cmb.GetItemText(cmb.Items(e.Index))
-                Dim fore = If(selected, Color.White, Theme.TextDark)
-                Dim rect = New Rectangle(e.Bounds.X + 4, e.Bounds.Y, e.Bounds.Width - 6, e.Bounds.Height)
-                TextRenderer.DrawText(e.Graphics, text, cmb.Font, rect, fore,
-                                      TextFormatFlags.Left Or TextFormatFlags.VerticalCenter Or TextFormatFlags.EndEllipsis)
-            End If
-        End Sub
-
         ' ================= field helpers =================
+        ' Three rows of fields: caption (22px) + 40px field + room for an inline error.
+        Private Const RowA As Integer = 14
+        Private Const RowB As Integer = 98
+        Private Const RowC As Integer = 188
+
         Private Sub AddFieldLabel(parent As Control, text As String, x As Integer, y As Integer)
             parent.Controls.Add(New Label With {.Text = text, .AutoSize = True, .ForeColor = Theme.TextMuted, .Font = Theme.AppFont(8.5F, FontStyle.Bold), .Location = New Point(x, y), .BackColor = Color.Transparent})
         End Sub
-        Private Sub StyleField(c As Control)
-            c.BackColor = Theme.CardBg
-            AddHandler c.Enter, Sub() c.BackColor = Theme.Shift(Theme.Accent, 0.86F)
-            AddHandler c.Leave, Sub() c.BackColor = Theme.CardBg
-        End Sub
+
+        Private Function ShortcutNote(text As String, x As Integer, y As Integer) As Label
+            Return New Label With {.Text = text, .AutoSize = True, .ForeColor = Theme.TextMuted, .Font = Theme.AppFont(8.5F),
+                                   .Location = New Point(x, y), .BackColor = Color.Transparent}
+        End Function
+
+        ''' <summary>
+        ''' Item picker: type part of a name to filter the list (auto-complete), or open it
+        ''' and pick. A typed name that matches an item exactly is selected on leaving.
+        ''' </summary>
         Private Function FieldCombo(parent As Control, label As String, x As Integer, y As Integer, w As Integer) As ComboBox
             AddFieldLabel(parent, label, x, y)
-            Dim c As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = w, .Location = New Point(x, y + 22),
-                                        .Font = Theme.AppFont(10.5F), .MaxDropDownItems = 14}
-            StyleField(c)
+            Dim c As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDown, .Width = w, .Location = New Point(x, y + 22),
+                                        .Font = Theme.AppFont(10.5F), .MaxDropDownItems = 14,
+                                        .AutoCompleteMode = AutoCompleteMode.SuggestAppend, .AutoCompleteSource = AutoCompleteSource.ListItems}
+            AddHandler c.Leave, Sub()
+                                    If c.SelectedIndex >= 0 AndAlso c.GetItemText(c.SelectedItem) = c.Text Then Return
+                                    Dim idx = c.FindStringExact(c.Text.Trim())
+                                    If idx >= 0 Then c.SelectedIndex = idx
+                                End Sub
             parent.Controls.Add(c)
+            FieldBox.Wrap(c, FieldBox.GlyphSearch, "Type to search items")
             Return c
         End Function
         Private Function FieldReason(parent As Control, x As Integer, y As Integer, w As Integer) As ComboBox
@@ -576,47 +636,66 @@ Namespace Forms
                                         .DropDownStyle = ComboBoxStyle.DropDown, .MaxLength = 200}
             c.Items.AddRange(Reasons)
             c.SelectedIndex = 0
-            StyleField(c)
             parent.Controls.Add(c)
+            FieldBox.Wrap(c, FieldBox.GlyphTag, "Choose or type a reason")
             Return c
         End Function
         Private Function FieldNumeric(parent As Control, label As String, x As Integer, y As Integer, w As Integer) As NumericUpDown
             AddFieldLabel(parent, label, x, y)
             Dim n As New NumericUpDown With {.Minimum = 1, .Maximum = 1000000, .Value = 1, .Width = w, .Location = New Point(x, y + 22),
-                                             .Font = Theme.AppFont(10.5F), .BorderStyle = BorderStyle.FixedSingle, .ThousandsSeparator = True}
-            StyleField(n)
+                                             .Font = Theme.AppFont(10.5F), .ThousandsSeparator = True}
             parent.Controls.Add(n)
+            FieldBox.Wrap(n)
             Return n
         End Function
-        Private Function FieldDate(parent As Control, label As String, x As Integer, y As Integer) As DateTimePicker
+        Private Function FieldDate(parent As Control, label As String, x As Integer, y As Integer, w As Integer) As DateTimePicker
             AddFieldLabel(parent, label, x, y)
             ' No future dates: a stock movement cannot have happened tomorrow.
-            Dim d As New DateTimePicker With {.Format = DateTimePickerFormat.Short, .Width = 160, .Location = New Point(x, y + 22),
-                                              .Font = Theme.AppFont(10.5F), .MaxDate = DateTime.Today.AddDays(1).AddSeconds(-1), .Value = DateTime.Now}
+            Dim d As New DateTimePicker With {.Format = DateTimePickerFormat.Custom, .CustomFormat = "MMM d, yyyy", .Width = w,
+                                              .Location = New Point(x, y + 22), .Font = Theme.AppFont(10.5F),
+                                              .MaxDate = DateTime.Today.AddDays(1).AddSeconds(-1), .Value = DateTime.Now}
             parent.Controls.Add(d)
+            FieldBox.Wrap(d, FieldBox.GlyphCalendar)
             Return d
         End Function
-        Private Function FieldText(parent As Control, label As String, x As Integer, y As Integer, w As Integer, maxLen As Integer) As TextBox
+        Private Function FieldText(parent As Control, label As String, x As Integer, y As Integer, w As Integer, maxLen As Integer,
+                                   Optional placeholder As String = Nothing, Optional glyph As Char = Nothing) As TextBox
             AddFieldLabel(parent, label, x, y)
-            Dim t As New TextBox With {.Width = w, .Location = New Point(x, y + 22), .Font = Theme.AppFont(10.5F),
-                                       .BorderStyle = BorderStyle.FixedSingle, .MaxLength = maxLen}
-            StyleField(t)
+            Dim t As New TextBox With {.Width = w, .Location = New Point(x, y + 22), .Font = Theme.AppFont(10.5F), .MaxLength = maxLen}
             parent.Controls.Add(t)
+            FieldBox.Wrap(t, glyph, placeholder)
             Return t
         End Function
+
+        ''' <summary>The visible field around an input (its FieldBox), or the input itself.</summary>
+        Private Shared Function Outer(c As Control) As Control
+            Return If(CType(FieldBox.HostOf(c), Control), c)
+        End Function
+
         ''' <summary>Right-aligned "On hand: 12 pcs" note on the same line as the ITEM caption.</summary>
         Private Function HintLabel(parent As Control, field As Control) As Label
+            Dim box = Outer(field)
             Dim l As New Label With {.AutoSize = True, .Font = Theme.AppFont(8.75F, FontStyle.Bold), .ForeColor = Theme.TextMuted,
-                                     .BackColor = Color.Transparent, .Location = New Point(field.Right - 10, field.Top - 22)}
+                                     .BackColor = Color.Transparent, .Location = New Point(box.Right - 10, box.Top - 21)}
             parent.Controls.Add(l)
             l.Tag = field
             Return l
         End Function
         Private Function PreviewLabel(parent As Control, x As Integer, y As Integer) As Label
-            Dim l As New Label With {.AutoSize = True, .Font = Theme.AppFont(9.75F), .ForeColor = Theme.TextMuted,
+            Dim l As New Label With {.AutoSize = True, .Font = Theme.AppFont(10.0F, FontStyle.Bold), .ForeColor = Theme.TextMuted,
                                      .BackColor = Color.Transparent, .Location = New Point(x, y)}
             parent.Controls.Add(l)
             Return l
+        End Function
+
+        ''' <summary>Ctrl+Enter reviews whatever is on the current tab.</summary>
+        Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
+            If keyData = (Keys.Control Or Keys.Enter) AndAlso _tab >= 0 AndAlso _tab < forms.Count Then
+                Dim f = forms(_tab)
+                If f.IsMulti Then OnReviewMultiple(f) Else OnReviewSingle(f)
+                Return True
+            End If
+            Return MyBase.ProcessCmdKey(msg, keyData)
         End Function
 
         Private Sub UpdateItemHint(hint As Label, combo As ComboBox)
@@ -626,7 +705,7 @@ Namespace Forms
             Dim st = StockLevels.Classify(have, it.ReorderThreshold)
             hint.Text = String.Format("On hand: {0:N0} {1}  -  {2}", have, UnitOf(it), StockLevels.Label(st))
             hint.ForeColor = Theme.StatusText(st)
-            hint.Left = combo.Right - hint.Width
+            hint.Left = Outer(combo).Right - hint.Width
         End Sub
 
         ' ================= data =================
@@ -634,24 +713,18 @@ Namespace Forms
             Dim items = ItemRepository.GetAll()
             _items = items.ToDictionary(Function(i) i.ItemId)
             RefreshStock()
-            SetupItemCombo(cmbInItem, New List(Of Item)(items))
-            SetupItemCombo(cmbOutItem, New List(Of Item)(items))
-            SetupItemCombo(cmbMultiItem, New List(Of Item)(items))
+            For Each f In forms
+                f.CmbItem.DisplayMember = "Name"
+                f.CmbItem.ValueMember = "ItemId"
+                f.CmbItem.DataSource = New List(Of Item)(items)
+            Next
             Dim filterList As New List(Of Item) From {New Item With {.ItemId = 0, .Name = "All items"}}
             filterList.AddRange(items)
             cmbFilterItem.DisplayMember = "Name"
             cmbFilterItem.ValueMember = "ItemId"
             cmbFilterItem.DataSource = filterList
             cmbFilterItem.SelectedIndex = 0
-            UpdateInPreview()
-            UpdateOutPreview()
-            UpdateItemHint(lblMultiHint, cmbMultiItem)
-        End Sub
-
-        Private Sub SetupItemCombo(cmb As ComboBox, items As List(Of Item))
-            cmb.DisplayMember = "Name"
-            cmb.ValueMember = "ItemId"
-            cmb.DataSource = items
+            RefreshAllHints()
         End Sub
 
         Private Sub RefreshStock()
@@ -663,7 +736,21 @@ Namespace Forms
             Return If(_onHand.TryGetValue(itemId, v), v, 0)
         End Function
 
+        ''' <summary>
+        ''' The item the user actually means. The item picker is type-to-search, so the
+        ''' visible text must name the item: a half-typed or unknown name returns Nothing
+        ''' (and fails validation) rather than silently using the previous selection.
+        ''' </summary>
         Private Function SelectedItem(cmb As ComboBox) As Item
+            If cmb.DropDownStyle <> ComboBoxStyle.DropDownList Then
+                Dim typed = cmb.Text.Trim()
+                If typed = "" Then Return Nothing
+                If cmb.SelectedIndex < 0 OrElse Not String.Equals(cmb.GetItemText(cmb.SelectedItem), typed, StringComparison.OrdinalIgnoreCase) Then
+                    Dim idx = cmb.FindStringExact(typed)
+                    If idx < 0 Then Return Nothing
+                    Return TryCast(cmb.Items(idx), Item)
+                End If
+            End If
             If cmb.SelectedValue Is Nothing Then Return Nothing
             Dim it As Item = Nothing
             Return If(_items.TryGetValue(Convert.ToInt32(cmb.SelectedValue), it), it, Nothing)

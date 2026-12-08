@@ -19,7 +19,11 @@ Namespace Forms
         ''' <summary>All items with computed stock, loaded once then filtered in memory.</summary>
         Private _all As New List(Of ItemStock)()
 
-        Public Sub New()
+        ''' <summary>False for a cashier: the list is view-only (no add, edit or delete).</summary>
+        Private ReadOnly _canEdit As Boolean
+
+        Public Sub New(Optional canEdit As Boolean = True)
+            _canEdit = canEdit
             Me.BackColor = Theme.ContentBg
             Me.Padding = New Padding(28, 22, 28, 22)
             Build()
@@ -27,64 +31,62 @@ Namespace Forms
         End Sub
 
         Private Sub Build()
-            Dim root As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 5, .BackColor = Theme.ContentBg}
-            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 46))    ' title
-            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 52))    ' action buttons
-            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 58))    ' filter strip
+            Dim root As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 1, .RowCount = 4, .BackColor = Theme.ContentBg}
+            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 56))    ' title + Add Item
+            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 64))    ' filter strip
             root.RowStyles.Add(New RowStyle(SizeType.Absolute, 52))    ' stock level summary chips
             root.RowStyles.Add(New RowStyle(SizeType.Percent, 100))    ' grid
             Me.Controls.Add(root)
 
-            root.Controls.Add(New Label With {.Text = "Supplies", .Font = Theme.AppFont(20.0F, FontStyle.Bold),
-                                              .ForeColor = Theme.TextDark, .AutoSize = True}, 0, 0)
-
-            ' ---- action buttons (left) ----
-            Dim bar As New Panel With {.Dock = DockStyle.Fill, .BackColor = Theme.ContentBg}
-            Dim btnAdd As New Button With {.Text = "+  Add Item", .Location = New Point(0, 8), .Width = 130}
-            UiHelpers.StyleAccentButton(btnAdd)
-            AddHandler btnAdd.Click, AddressOf OnAdd
-            Dim btnEdit As New Button With {.Text = "Edit", .Location = New Point(140, 8), .Width = 100}
-            UiHelpers.StyleSecondaryButton(btnEdit)
-            AddHandler btnEdit.Click, AddressOf OnEdit
-            Dim btnDelete As New Button With {.Text = "Delete", .Location = New Point(248, 8), .Width = 100}
-            UiHelpers.StyleSecondaryButton(btnDelete)
-            AddHandler btnDelete.Click, AddressOf OnDelete
-            Dim btnRefresh As New Button With {.Text = "Refresh", .Location = New Point(356, 8), .Width = 100}
-            UiHelpers.StyleSecondaryButton(btnRefresh)
-            AddHandler btnRefresh.Click, Sub(s, e) ReloadAll()
-            bar.Controls.AddRange(New Control() {btnAdd, btnEdit, btnDelete, btnRefresh})
-            root.Controls.Add(bar, 0, 1)
+            ' ---- title row: Add Item sits beside the title; edit/delete live on each row ----
+            Dim titleRow As New Panel With {.Dock = DockStyle.Fill, .BackColor = Theme.ContentBg, .Margin = New Padding(0)}
+            titleRow.Controls.Add(New Label With {.Text = "Supplies", .Font = Theme.AppFont(20.0F, FontStyle.Bold),
+                                                  .ForeColor = Theme.TextDark, .AutoSize = True, .Location = New Point(0, 0)})
+            If _canEdit Then
+                Dim btnAdd As New Button With {.Text = "+  Add Item", .Width = 132, .Anchor = AnchorStyles.Top Or AnchorStyles.Right}
+                UiHelpers.StyleAccentButton(btnAdd)
+                AddHandler btnAdd.Click, AddressOf OnAdd
+                titleRow.Controls.Add(btnAdd)
+                AddHandler titleRow.Resize, Sub() btnAdd.Location = New Point(titleRow.Width - btnAdd.Width, 2)
+            Else
+                Dim viewOnly As New Label With {.Text = "View only - ask an admin to add or change items.", .AutoSize = True,
+                                                .Font = Theme.AppFont(9.5F), .ForeColor = Theme.TextMuted,
+                                                .Anchor = AnchorStyles.Top Or AnchorStyles.Right}
+                titleRow.Controls.Add(viewOnly)
+                AddHandler titleRow.Resize, Sub() viewOnly.Location = New Point(titleRow.Width - viewOnly.Width, 14)
+            End If
+            root.Controls.Add(titleRow, 0, 0)
 
             ' ---- filter strip: search + category + status + count ----
             Dim filterCard As New RoundedPanel With {.Dock = DockStyle.Fill, .FillColor = Theme.CardBg,
                                                      .BackColor = Theme.ContentBg, .Padding = New Padding(16, 0, 16, 0)}
-            Dim frow As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 8, .RowCount = 1,
+            Dim frow As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 7, .RowCount = 1,
                                                    .BackColor = Color.Transparent}
-            frow.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))        ' "Search"
-            frow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 230))   ' search box
+            frow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 300))   ' search field (icon + placeholder say what it is)
             frow.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))        ' "Category"
-            frow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 190))   ' category combo
+            frow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 200))   ' category combo
             frow.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))        ' "Status"
-            frow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 200))   ' status combo
+            frow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 260))   ' status combo
             frow.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))    ' spacer
             frow.ColumnStyles.Add(New ColumnStyle(SizeType.AutoSize))        ' result count
             filterCard.Controls.Add(frow)
 
-            frow.Controls.Add(FilterLabel("Search"), 0, 0)
-            txtSearch = New TextBox With {.Width = 224, .Font = Theme.AppFont(10.0F), .BorderStyle = BorderStyle.FixedSingle,
-                                          .Anchor = AnchorStyles.Left, .Margin = New Padding(0, 0, 18, 0)}
+            txtSearch = New TextBox With {.Width = 280, .Font = Theme.AppFont(10.0F),
+                                          .Anchor = AnchorStyles.Left, .Margin = New Padding(0, 0, 20, 0)}
             AddHandler txtSearch.TextChanged, Sub(s, e) ApplyFilters()
-            frow.Controls.Add(txtSearch, 1, 0)
+            frow.Controls.Add(txtSearch, 0, 0)
+            FieldBox.Wrap(txtSearch, FieldBox.GlyphSearch, "Search name, category or unit")
 
-            frow.Controls.Add(FilterLabel("Category"), 2, 0)
-            cmbCategoryFilter = New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 184,
+            frow.Controls.Add(FilterLabel("Category"), 1, 0)
+            cmbCategoryFilter = New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 190,
                                                    .Font = Theme.AppFont(10.0F), .Anchor = AnchorStyles.Left,
-                                                   .Margin = New Padding(0, 0, 18, 0)}
+                                                   .Margin = New Padding(0, 0, 20, 0)}
             AddHandler cmbCategoryFilter.SelectedIndexChanged, Sub(s, e) ApplyFilters()
-            frow.Controls.Add(cmbCategoryFilter, 3, 0)
+            frow.Controls.Add(cmbCategoryFilter, 2, 0)
+            FieldBox.Wrap(cmbCategoryFilter, FieldBox.GlyphTag)
 
-            frow.Controls.Add(FilterLabel("Status"), 4, 0)
-            cmbStatusFilter = New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 194,
+            frow.Controls.Add(FilterLabel("Status"), 3, 0)
+            cmbStatusFilter = New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Width = 256,
                                                  .Font = Theme.AppFont(10.0F), .Anchor = AnchorStyles.Left,
                                                  .Margin = New Padding(0), .MaxDropDownItems = 10}
             cmbStatusFilter.Items.Add(AllStatuses)
@@ -94,17 +96,18 @@ Namespace Forms
             Next
             cmbStatusFilter.SelectedIndex = 0
             AddHandler cmbStatusFilter.SelectedIndexChanged, Sub(s, e) ApplyFilters()
-            frow.Controls.Add(cmbStatusFilter, 5, 0)
+            frow.Controls.Add(cmbStatusFilter, 4, 0)
+            FieldBox.Wrap(cmbStatusFilter)
 
             lblCount = New Label With {.ForeColor = Theme.TextMuted, .Font = Theme.AppFont(9.0F), .AutoSize = True,
                                        .Anchor = AnchorStyles.Right, .BackColor = Color.Transparent, .Margin = New Padding(0)}
-            frow.Controls.Add(lblCount, 7, 0)
-            root.Controls.Add(filterCard, 0, 2)
+            frow.Controls.Add(lblCount, 6, 0)
+            root.Controls.Add(filterCard, 0, 1)
 
             ' ---- stock level summary: one clickable chip per level ----
             chips = New FlowLayoutPanel With {.Dock = DockStyle.Fill, .BackColor = Theme.ContentBg, .WrapContents = False,
                                               .Padding = New Padding(0, 10, 0, 0), .Margin = New Padding(0)}
-            root.Controls.Add(chips, 0, 3)
+            root.Controls.Add(chips, 0, 2)
 
             ' ---- grid ----
             Dim card As New RoundedPanel With {.Dock = DockStyle.Fill, .FillColor = Theme.CardBg, .BackColor = Theme.ContentBg, .Padding = New Padding(10)}
@@ -132,12 +135,22 @@ Namespace Forms
             For Each c As DataGridViewColumn In grid.Columns
                 c.SortMode = DataGridViewColumnSortMode.Automatic
             Next
-            ' Ignore header double-clicks - they used to open whichever row was last selected.
-            AddHandler grid.CellDoubleClick, Sub(s, e)
-                                                 If e.RowIndex >= 0 Then OnEdit(s, e)
-                                             End Sub
+            If _canEdit Then
+                ' Row actions as icons, right where the item is - no "select a row, then press Edit".
+                UiHelpers.AddIconColumn(grid, "Actions", "Actions",
+                    New UiHelpers.GridIcon With {.Glyph = UiHelpers.IconEdit, .Fallback = "Edit", .Color = Theme.Highlight,
+                                                 .Tooltip = "Edit this item", .OnClick = Sub(row) EditItem(RowItemId(row))},
+                    New UiHelpers.GridIcon With {.Glyph = UiHelpers.IconDelete, .Fallback = "Del", .Color = Theme.DangerRed,
+                                                 .Tooltip = "Delete this item", .OnClick = Sub(row) DeleteItem(RowItemId(row))})
+                ' Double-clicking a row still opens it; header and icon clicks are ignored.
+                AddHandler grid.CellDoubleClick, Sub(s, e)
+                                                     If e.RowIndex >= 0 AndAlso Not UiHelpers.IsIconColumn(grid, e.ColumnIndex, "Actions") Then
+                                                         EditItem(RowItemId(e.RowIndex))
+                                                     End If
+                                                 End Sub
+            End If
             card.Controls.Add(grid)
-            root.Controls.Add(card, 0, 4)
+            root.Controls.Add(card, 0, 3)
         End Sub
 
         Private Const AllStatuses As String = "All stock levels"
@@ -158,13 +171,12 @@ Namespace Forms
                 Dim pill = Theme.StatusPill(st)
                 Dim label = StockLevels.Label(st)
                 Dim active = Convert.ToString(cmbStatusFilter.SelectedItem) = label
-                Dim b As New Button With {.Text = String.Format("{0}   {1}", label, n), .AutoSize = True, .FlatStyle = FlatStyle.Flat,
+                Dim b As New Button With {.Text = String.Format("{0}   {1}", label, n), .AutoSize = True,
                                           .BackColor = pill.Back, .ForeColor = pill.Fore, .Height = 32,
-                                          .Font = Theme.AppFont(9.5F, FontStyle.Bold), .Cursor = Cursors.Hand,
-                                          .Margin = New Padding(0, 0, 8, 0), .Padding = New Padding(8, 0, 8, 0), .TabStop = False}
-                b.FlatAppearance.BorderSize = If(active, 2, 0)
-                b.FlatAppearance.BorderColor = pill.Fore
-                b.FlatAppearance.MouseOverBackColor = Theme.Shift(pill.Back, -0.06F)
+                                          .Font = Theme.AppFont(9.5F, FontStyle.Bold),
+                                          .Margin = New Padding(0, 0, 8, 0), .Padding = New Padding(10, 0, 10, 0), .TabStop = False}
+                ' Pill-shaped chip; the active filter gets an outline in the level's colour.
+                ButtonSkin.Apply(b, ButtonKind.Custom, pill.Back, pill.Fore, If(active, pill.Fore, Color.Empty), 16)
                 AddHandler b.Click, Sub()
                                         ' Clicking the active chip again clears the filter. Deferred, because
                                         ' re-filtering rebuilds (disposes) the very chip being clicked.
@@ -265,7 +277,7 @@ Namespace Forms
                                String.Format("{0} of {1} item(s)", rows.Count, _all.Count))
 
             UiHelpers.ShowEmptyMessage(grid, If(_all.Count = 0,
-                                                "No supplies yet - use Add Item to create one.",
+                                                If(_canEdit, "No supplies yet - use Add Item to create one.", "No supplies yet."),
                                                 "No items match these filters."))
         End Sub
 
@@ -288,9 +300,9 @@ Namespace Forms
             End Select
         End Function
 
-        Private Function SelectedItemId() As Integer
-            If grid.CurrentRow Is Nothing OrElse grid.CurrentRow.Tag Is Nothing Then Return 0
-            Return Convert.ToInt32(grid.CurrentRow.Tag)
+        Private Function RowItemId(rowIndex As Integer) As Integer
+            If rowIndex < 0 OrElse rowIndex >= grid.Rows.Count OrElse grid.Rows(rowIndex).Tag Is Nothing Then Return 0
+            Return Convert.ToInt32(grid.Rows(rowIndex).Tag)
         End Function
 
         Private Function ExistingCategories() As List(Of String)
@@ -308,9 +320,8 @@ Namespace Forms
             End Using
         End Sub
 
-        Private Sub OnEdit(sender As Object, e As EventArgs)
-            Dim id = SelectedItemId()
-            If id = 0 Then Toast.Notify(Me, ModalKind.Info, "Select an item", "Click a row in the list first, then Edit.") : Return
+        Private Sub EditItem(id As Integer)
+            If id = 0 Then Return
             Dim item = ItemRepository.GetById(id)
             If item Is Nothing Then Return
             Using dlg As New ItemEditDialog(item, _all.Select(Function(s) s.Item).ToList(), ExistingCategories())
@@ -322,9 +333,8 @@ Namespace Forms
             End Using
         End Sub
 
-        Private Sub OnDelete(sender As Object, e As EventArgs)
-            Dim id = SelectedItemId()
-            If id = 0 Then Toast.Notify(Me, ModalKind.Info, "Select an item", "Click a row in the list first, then Delete.") : Return
+        Private Sub DeleteItem(id As Integer)
+            If id = 0 Then Return
             Dim item = ItemRepository.GetById(id)
             If item Is Nothing Then Return
 
@@ -380,7 +390,7 @@ Namespace Forms
             Me.FormBorderStyle = FormBorderStyle.None
             Me.MaximizeBox = False
             Me.MinimizeBox = False
-            Me.ClientSize = New Size(440, 482)
+            Me.ClientSize = New Size(440, 430)
             Me.BackColor = Theme.CardBg
             Me.Font = Theme.AppFont(10.0F)
             SetStyle(ControlStyles.AllPaintingInWmPaint Or ControlStyles.OptimizedDoubleBuffer, True)
@@ -419,35 +429,42 @@ Namespace Forms
             header.Controls.Add(btnClose)
 
             ' ---------- Body ----------
+            ' Rows sit 82px apart: label, 40px field, then room for an inline error.
             Dim y = 92
             AddLabel("ITEM NAME", 24, y) : y += 21
-            txtName = New TextBox With {.Location = New Point(24, y), .Width = 392, .BorderStyle = BorderStyle.FixedSingle, .Font = Theme.AppFont(10.5F), .MaxLength = 100}
-            StyleField(txtName) : Me.Controls.Add(txtName) : y += 52
+            txtName = New TextBox With {.Location = New Point(24, y), .Width = 392, .Font = Theme.AppFont(10.5F), .MaxLength = 100}
+            Me.Controls.Add(txtName)
+            FieldBox.Wrap(txtName, FieldBox.GlyphBox, "e.g. White cotton shirt (M)")
+            y += 61
 
-            AddLabel("CATEGORY", 24, y) : y += 21
-            cmbCategory = New ComboBox With {.Location = New Point(24, y), .Width = 392, .Font = Theme.AppFont(10.5F), .FlatStyle = FlatStyle.Flat, .DropDownStyle = ComboBoxStyle.DropDown, .MaxLength = 50}
+            AddLabel("CATEGORY", 24, y)
+            AddLabel("UNIT", 280, y) : y += 21
+            cmbCategory = New ComboBox With {.Location = New Point(24, y), .Width = 240, .Font = Theme.AppFont(10.5F), .DropDownStyle = ComboBoxStyle.DropDown, .MaxLength = 50}
             ' Categories already in use come first, so new items reuse the same spelling.
             Dim cats = _categories.Concat({"Blank Shirt", "Blank Bag", "Ink", "Transfer Paper", "Mug Blank", "Other"}).
                                    Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(Function(c) c).ToArray()
             cmbCategory.Items.AddRange(cats)
-            StyleField(cmbCategory) : Me.Controls.Add(cmbCategory) : y += 52
-
-            AddLabel("UNIT", 24, y) : y += 21
-            cmbUnit = New ComboBox With {.Location = New Point(24, y), .Width = 186, .Font = Theme.AppFont(10.5F), .FlatStyle = FlatStyle.Flat, .DropDownStyle = ComboBoxStyle.DropDown, .MaxLength = 20}
+            cmbUnit = New ComboBox With {.Location = New Point(280, y), .Width = 136, .Font = Theme.AppFont(10.5F), .DropDownStyle = ComboBoxStyle.DropDown, .MaxLength = 20}
             cmbUnit.Items.AddRange(New Object() {"pcs", "roll", "liter", "ml", "box", "set", "pack", "ream"})
-            StyleField(cmbUnit) : Me.Controls.Add(cmbUnit) : y += 52
+            Me.Controls.Add(cmbCategory) : Me.Controls.Add(cmbUnit)
+            FieldBox.Wrap(cmbCategory, FieldBox.GlyphTag, "Choose or type")
+            FieldBox.Wrap(cmbUnit)
+            y += 61
 
             AddLabel("REORDER LEVEL", 24, y)
             AddLabel("UNIT COST (" & UiHelpers.Peso & ")", 230, y) : y += 21
-            numReorder = New NumericUpDown With {.Location = New Point(24, y), .Width = 186, .Minimum = 0, .Maximum = 1000000, .Font = Theme.AppFont(10.5F), .BorderStyle = BorderStyle.FixedSingle}
-            numCost = New NumericUpDown With {.Location = New Point(230, y), .Width = 186, .Minimum = 0, .Maximum = 1000000, .DecimalPlaces = 2, .Increment = 0.25D, .Font = Theme.AppFont(10.5F), .BorderStyle = BorderStyle.FixedSingle}
-            StyleField(numReorder) : StyleField(numCost)
+            numReorder = New NumericUpDown With {.Location = New Point(24, y), .Width = 186, .Minimum = 0, .Maximum = 1000000, .Font = Theme.AppFont(10.5F)}
+            numCost = New NumericUpDown With {.Location = New Point(230, y), .Width = 186, .Minimum = 0, .Maximum = 1000000, .DecimalPlaces = 2, .Increment = 0.25D, .Font = Theme.AppFont(10.5F)}
             Me.Controls.Add(numReorder) : Me.Controls.Add(numCost)
+            FieldBox.Wrap(numReorder)
+            FieldBox.Wrap(numCost)
             Me.Controls.Add(New Label With {.Text = "0 = no low-stock alerts for this item", .AutoSize = True, .ForeColor = Theme.TextMuted,
-                                            .Font = Theme.AppFont(8.5F), .Location = New Point(24, numReorder.Bottom + 4)})
+                                            .Font = Theme.AppFont(8.5F), .Location = New Point(24, y + FieldBox.FieldHeight + 4)})
 
             ' ---------- Footer ----------
-            Dim footer As New Panel With {.Dock = DockStyle.Bottom, .Height = 64, .BackColor = Theme.CardBg}
+            ' Real width up front: the right-anchored buttons would otherwise be placed
+            ' against a default 200px panel and end up past the dialog's right edge.
+            Dim footer As New Panel With {.Dock = DockStyle.Bottom, .Height = 64, .Width = Me.ClientSize.Width, .BackColor = Theme.CardBg}
             AddHandler footer.Paint, Sub(s, e)
                                          Using p As New Pen(Theme.BorderStrong, 1.5F)
                                              e.Graphics.DrawLine(p, 0, 0, footer.Width, 0)
@@ -469,13 +486,6 @@ Namespace Forms
         Private Sub AddLabel(text As String, x As Integer, y As Integer)
             Me.Controls.Add(New Label With {.Text = text, .AutoSize = True, .ForeColor = Theme.TextMuted,
                                             .Font = Theme.AppFont(8.0F, FontStyle.Bold), .Location = New Point(x, y)})
-        End Sub
-
-        ' Subtle focus feedback so fields feel alive.
-        Private Sub StyleField(c As Control)
-            c.BackColor = Theme.CardBg
-            AddHandler c.Enter, Sub() c.BackColor = Theme.Shift(Theme.Accent, 0.86F)
-            AddHandler c.Leave, Sub() c.BackColor = Theme.CardBg
         End Sub
 
         Private Sub DragDown(s As Object, e As MouseEventArgs)
